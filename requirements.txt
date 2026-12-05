@@ -1,0 +1,3 @@
+# OpenCV renders smooth camera-motion frames; FFmpeg remains the video encoder/compositor.
+numpy>=1.24,<3
+opencv-python-headless>=4.9,<5

@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Validate story JSON, media assets and required FFmpeg filters."""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+from pathlib import Path
+
+try:
+    import cv2  # noqa: F401
+    import numpy  # noqa: F401
+except ImportError as exc:
+    raise SystemExit(
+        "缺少 OpenCV/NumPy 运镜依赖。请在当前虚拟环境执行：python -m pip install -r requirements.txt"
+    ) from exc
+
+from common import (
+    ProjectError, find_image, find_voice, get_project_files,
+    probe_duration, require_tool,
+)
+
+TRANSITIONS = {
+    "fade", "fadeblack", "fadewhite", "dissolve",
+    "wipeleft", "wiperight", "wipeup", "wipedown",
+    "slideleft", "slideright", "slideup", "slidedown",
+    "circleopen", "circleclose", "pixelize", "radial",
+    "smoothleft", "smoothright", "smoothup", "smoothdown",
+    "coverleft", "coverright", "coverup", "coverdown",
+}
+MOTIONS = {"none", "zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "zoom_pan"}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="检查故事项目结构、媒体素材和 FFmpeg 功能")
+    parser.add_argument("project_dir", type=Path, help="项目目录，例如 projects/demo")
+    parser.add_argument("--skip-tools", action="store_true", help="只检查 JSON 和文件，不检查 FFmpeg")
+    args = parser.parse_args()
+
+    project_dir = args.project_dir.resolve()
+    try:
+        story, config = get_project_files(project_dir)
+        shots = story.get("shots")
+        if not isinstance(shots, list) or not shots:
+            raise ProjectError("story.json 中 shots 必须是非空数组")
+
+        seen: set[str] = set()
+        scene_ids = {
+            str(scene.get("id", "")) for scene in story.get("scenes", [])
+            if isinstance(scene, dict)
+        }
+        missing: list[str] = []
+        ready = 0
+        ffprobe = None if args.skip_tools else require_tool("ffprobe")
+
+        animation = config.get("animation", {})
+        if not isinstance(animation, dict):
+            raise ProjectError("animation 必须是 JSON 对象")
+        engine = str(animation.get("engine", "opencv")).lower()
+        if engine != "opencv":
+            raise ProjectError("当前版本只支持 animation.engine=opencv")
+        default_motion = str(animation.get("default_motion", "zoom_in")).lower()
+        if default_motion not in MOTIONS:
+            raise ProjectError(f"animation.default_motion 不支持：{default_motion}")
+        zoom_factor = float(animation.get("zoom_factor", 1.1))
+        if not 1.0 <= zoom_factor <= 1.5:
+            raise ProjectError("animation.zoom_factor 必须在 1.0 到 1.5 之间")
+        easing = str(animation.get("easing", "smootherstep")).lower()
+        if easing not in {"linear", "smoothstep", "smootherstep"}:
+            raise ProjectError("animation.easing 可选：linear、smoothstep、smootherstep")
+        oversample = int(animation.get("oversample", 2))
+        if not 1 <= oversample <= 4:
+            raise ProjectError("animation.oversample 必须在 1 到 4 之间")
+        interpolation = str(animation.get("interpolation", "cubic")).lower()
+        if interpolation not in {"linear", "cubic", "lanczos4"}:
+            raise ProjectError("animation.interpolation 可选：linear、cubic、lanczos4")
+
+        for index, shot in enumerate(shots, start=1):
+            if not isinstance(shot, dict):
+                raise ProjectError(f"第 {index} 个分镜必须是 JSON 对象")
+            shot_id = str(shot.get("id", "")).strip()
+            if not shot_id:
+                raise ProjectError(f"第 {index} 个分镜缺少 id")
+            if shot_id in seen:
+                raise ProjectError(f"分镜 ID 重复：{shot_id}")
+            seen.add(shot_id)
+            if not str(shot.get("narration", "")).strip():
+                raise ProjectError(f"分镜 {shot_id} 缺少 narration")
+            scene_id = str(shot.get("scene_id", "")).strip()
+            if scene_ids and scene_id not in scene_ids:
+                raise ProjectError(f"分镜 {shot_id} 引用了不存在的 scene_id：{scene_id}")
+
+            motion = shot.get("camera_motion", default_motion)
+            if isinstance(motion, dict):
+                motion_type = str(motion.get("type", default_motion)).lower()
+                shot_zoom = float(motion.get("zoom_factor", zoom_factor))
+                if not 1.0 <= shot_zoom <= 1.5:
+                    raise ProjectError(f"分镜 {shot_id} 的 camera_motion.zoom_factor 必须在 1.0 到 1.5 之间")
+            else:
+                motion_type = str(motion).lower()
+            if motion_type not in MOTIONS:
+                raise ProjectError(f"分镜 {shot_id} 的 camera_motion 不支持：{motion_type}")
+            effective_zoom = shot_zoom if isinstance(motion, dict) else zoom_factor
+            if motion_type in {"pan_left", "pan_right", "pan_up", "pan_down"} and effective_zoom <= 1.0:
+                raise ProjectError(f"分镜 {shot_id} 使用平移运镜时，zoom_factor 必须大于 1.0")
+
+            transition = shot.get("transition_in")
+            if isinstance(transition, dict):
+                transition_type = str(transition.get("type", "dissolve")).lower()
+                transition_duration = float(transition.get("duration_sec", 0.55))
+                if not 0.05 <= transition_duration <= 5.0:
+                    raise ProjectError(f"分镜 {shot_id} 的 transition_in.duration_sec 必须在 0.05 到 5 秒之间")
+            elif isinstance(transition, str):
+                transition_type = transition.lower()
+            elif transition is None:
+                transition_type = None
+            else:
+                raise ProjectError(f"分镜 {shot_id} 的 transition_in 必须是字符串或对象")
+            if transition_type and transition_type not in TRANSITIONS:
+                raise ProjectError(f"分镜 {shot_id} 的 transition_in 不支持：{transition_type}")
+
+            image = find_image(project_dir, shot_id)
+            voice = find_voice(project_dir, shot_id)
+            if image is None:
+                missing.append(f"缺少图片：assets/images/{shot_id}.png（也支持 jpg/jpeg/webp）")
+            if voice is None:
+                missing.append(f"缺少旁白：assets/voice/{shot_id}.wav（也支持 mp3/m4a/aac/flac/ogg）")
+            if image and voice:
+                duration = probe_duration(voice, ffprobe) if ffprobe else None
+                ready += 1
+                suffix = f"，旁白 {duration:.2f}s" if duration is not None else ""
+                print(f"[OK] {shot_id}: {image.name} + {voice.name}{suffix}")
+
+        video = config.get("video", {})
+        width, height = int(video.get("width", 1080)), int(video.get("height", 1920))
+        if width <= 0 or height <= 0 or width % 2 or height % 2:
+            raise ProjectError("video.width 和 video.height 必须为正偶数")
+        if video.get("fit_mode", "contain") not in ("contain", "cover"):
+            raise ProjectError("video.fit_mode 只能是 contain 或 cover")
+
+        transitions = config.get("transitions", {})
+        if not isinstance(transitions, dict):
+            raise ProjectError("transitions 必须是 JSON 对象")
+        default_transition = str(transitions.get("default_type", "dissolve")).lower()
+        if default_transition not in TRANSITIONS:
+            raise ProjectError(f"transitions.default_type 不支持：{default_transition}")
+        default_transition_duration = float(transitions.get("default_duration_sec", 0.55))
+        if not 0.05 <= default_transition_duration <= 5.0:
+            raise ProjectError("transitions.default_duration_sec 必须在 0.05 到 5 秒之间")
+        by_shot = transitions.get("by_shot", {})
+        if not isinstance(by_shot, dict):
+            raise ProjectError("transitions.by_shot 必须是对象")
+        for shot_id, setting in by_shot.items():
+            if shot_id not in seen:
+                raise ProjectError(f"transitions.by_shot 引用了不存在的分镜：{shot_id}")
+            if isinstance(setting, dict):
+                transition_type = str(setting.get("type", default_transition)).lower()
+                duration = float(setting.get("duration_sec", default_transition_duration))
+                if not 0.05 <= duration <= 5.0:
+                    raise ProjectError(f"分镜 {shot_id} 的转场时长必须在 0.05 到 5 秒之间")
+            else:
+                transition_type = str(setting).lower()
+            if transition_type not in TRANSITIONS:
+                raise ProjectError(f"分镜 {shot_id} 的转场类型不支持：{transition_type}")
+
+        subtitles = config.get("subtitles", {})
+        if not isinstance(subtitles, dict):
+            raise ProjectError("subtitles 必须是 JSON 对象")
+        subtitles_enabled = bool(subtitles.get("enabled", True))
+        burn_in = bool(subtitles.get("burn_in", True))
+        if burn_in and not subtitles_enabled:
+            raise ProjectError("subtitles.burn_in=true 时，subtitles.enabled 也必须为 true")
+        max_chars = int(subtitles.get("max_chars_per_line", 16))
+        if not 6 <= max_chars <= 40:
+            raise ProjectError("subtitles.max_chars_per_line 必须在 6 到 40 之间")
+        word_highlight = subtitles.get("word_highlight", {})
+        if isinstance(word_highlight, bool):
+            word_highlight_enabled = word_highlight
+        elif isinstance(word_highlight, dict):
+            word_highlight_enabled = bool(word_highlight.get("enabled", False))
+        else:
+            raise ProjectError("subtitles.word_highlight 必须是布尔值或对象")
+        if word_highlight_enabled and subtitles_enabled:
+            alignment = config.get("alignment", {})
+            if not isinstance(alignment, dict):
+                raise ProjectError("alignment 必须是 JSON 对象")
+            alignment_dir = project_dir / str(alignment.get("output_dir", "build/alignment"))
+            for shot_id in seen:
+                alignment_path = alignment_dir / f"{shot_id}.json"
+                if not alignment_path.is_file():
+                    missing.append(f"缺少逐字时间戳：{alignment_path.relative_to(project_dir)}（运行 align_narration.py）")
+                else:
+                    try:
+                        payload = json.loads(alignment_path.read_text(encoding="utf-8-sig"))
+                        if not isinstance(payload.get("words"), list) or not payload["words"]:
+                            missing.append(f"对齐 JSON 缺少 words：{alignment_path.relative_to(project_dir)}")
+                    except (OSError, json.JSONDecodeError, AttributeError):
+                        missing.append(f"对齐 JSON 无法解析：{alignment_path.relative_to(project_dir)}")
+
+        tts = config.get("tts", {})
+        if not isinstance(tts, dict):
+            raise ProjectError("tts 必须是 JSON 对象")
+        alignment = config.get("alignment", {})
+        if not isinstance(alignment, dict):
+            raise ProjectError("alignment 必须是 JSON 对象")
+
+        audio = config.get("audio", {})
+        bg = audio.get("background_music")
+        if bg:
+            bg_path = project_dir / str(bg.get("file", ""))
+            if not bg_path.is_file():
+                missing.append(f"背景音乐文件不存在：{bg_path}")
+        effects = audio.get("sound_effects", [])
+        if not isinstance(effects, list):
+            raise ProjectError("audio.sound_effects 必须是数组")
+        for effect in effects:
+            if not isinstance(effect, dict):
+                raise ProjectError("每个 sound_effects 项必须是对象")
+            if effect.get("shot_id") not in seen:
+                raise ProjectError(f"音效引用了不存在的 shot_id：{effect.get('shot_id')}")
+            effect_path = project_dir / str(effect.get("file", ""))
+            if not effect_path.is_file():
+                missing.append(f"音效文件不存在：{effect_path}")
+
+        if missing:
+            print("\n尚未准备好的素材：")
+            for item in missing:
+                print(f"- {item}")
+            print(f"\n已具备完整素材的分镜：{ready}/{len(shots)}")
+            return 1
+
+        if not args.skip_tools:
+            ffmpeg = require_tool("ffmpeg")
+            result = subprocess.run(
+                [ffmpeg, "-hide_banner", "-filters"],
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            filter_text = result.stdout or ""
+            required_filters = ["xfade"]
+            if burn_in:
+                required_filters.append("subtitles")
+            available_filters = {
+                parts[1] for line in filter_text.splitlines()
+                if len(parts := line.split()) >= 3
+            }
+            absent = [name for name in required_filters if name not in available_filters]
+            if absent:
+                raise ProjectError(
+                    f"当前 FFmpeg 缺少滤镜：{', '.join(absent)}。请安装包含 libass 的 FFmpeg，"
+                    "并检查 xfade/subtitles 滤镜。OpenCV 运镜不再依赖 zoompan。"
+                )
+        print(f"\n检查通过：{len(shots)} 个分镜，视频画布 {width}x{height}。")
+        print(f"转场默认值：{default_transition}，镜头运动默认值：{default_motion}，字幕烧录：{burn_in}")
+        return 0
+    except (ProjectError, ValueError, TypeError, KeyError) as exc:
+        print(f"错误：{exc}")
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

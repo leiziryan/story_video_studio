@@ -1,0 +1,105 @@
+{
+  "video": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "fit_mode": "contain",
+    "background_color": "0x111111",
+    "crf": 23,
+    "preset": "medium",
+    "intermediate_crf": 20,
+    "intermediate_preset": "ultrafast"
+  },
+  "timing": {
+    "tail_padding_sec": 0.8,
+    "voice_fade_in_sec": 0.08,
+    "voice_fade_out_sec": 0.25
+  },
+  "transitions": {
+    "default_type": "dissolve",
+    "default_duration_sec": 0.55,
+    "by_shot": {
+      "shot_002": {
+        "type": "wipeleft",
+        "duration_sec": 0.6
+      },
+      "shot_003": {
+        "type": "slideleft",
+        "duration_sec": 0.55
+      }
+    }
+  },
+  "animation": {
+    "engine": "opencv",
+    "default_motion": "zoom_in",
+    "zoom_factor": 1.08,
+    "easing": "smootherstep",
+    "oversample": 2,
+    "interpolation": "cubic"
+  },
+  "subtitles": {
+    "enabled": true,
+    "burn_in": true,
+    "output_srt": "build/subtitles.srt",
+    "max_chars_per_line": 16,
+    "font_name": "PingFang SC",
+    "font_size": 64,
+    "primary_colour": "&H00FFFFFF",
+    "outline_colour": "&H99000000",
+    "outline": 3,
+    "shadow": 0.8,
+    "alignment": 2,
+    "margin_v": 120,
+    "margin_l": 45,
+    "margin_r": 45,
+    "word_highlight": {
+      "enabled": true
+    },
+    "output_ass": "build/subtitles.ass",
+    "highlight_colour": "&H0000D7FF",
+    "text_colour": "&H00FFFFFF"
+  },
+  "audio": {
+    "narration_volume": 1.0,
+    "background_music": null,
+    "sound_effects": []
+  },
+  "output": "build/final.mp4",
+  "tts": {
+    "cli_path": "yovoice",
+    "model": "cosyvoice3-0.5b-q8",
+    "reference": "assets/reference/shy_girl.wav",
+    "reference_text": "欢迎来到空间站，系统已启动。",
+    "options": {
+      "speed": 1.0
+    },
+    "text_dir": "build/tts_text",
+    "output_dir": "assets/voice",
+    "timeout_sec": 1800,
+    "retries": 0,
+    "data_dir": null,
+    "by_shot": {},
+    "backend": "cli",
+    "serve": {
+      "base_url": "http://127.0.0.1:8080",
+      "token_env": "YOVOICE_API_TOKEN",
+      "request_timeout_sec": 30,
+      "generation_timeout_sec": 1800,
+      "queue_wait_timeout_sec": 1800,
+      "poll_interval_sec": 3,
+      "busy_retry_interval_sec": 3,
+      "reference_voice_name": "story-demo-narrator",
+      "voice_id": null,
+      "model_options_key": "cosyvoice3"
+    }
+  },
+  "alignment": {
+    "cli_path": "yovoice",
+    "output_dir": "build/alignment",
+    "expected_default_model": "qwen3-asr-0.6b-q8",
+    "timeout_sec": 1800,
+    "retries": 0,
+    "extra_args": [],
+    "data_dir": null
+  }
+}

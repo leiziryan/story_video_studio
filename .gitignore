@@ -1,0 +1,30 @@
+# 忽略 projects 下所有内容
+projects/*
+
+# 但保留 demo 目录
+!projects/demo/
+
+# 保留 demo 内部所有文件和子目录
+!projects/demo/**
+
+# build内容不保留
+projects/*/build/*
+!projects/*/build/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+
+# macOS
+.DS_Store
+
+# 日志
+*.log
+

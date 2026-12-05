@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Check a running YoVoice serve instance and print API capabilities."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+from common import ProjectError, get_project_files
+from yovoice_serve_client import YoVoiceServeClient, _request_body_properties
+
+
+def walk(value: Any):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from walk(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from walk(child)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="检查 YoVoice serve 连接、模型和 OpenAPI 能力")
+    parser.add_argument("project_dir", type=Path)
+    args = parser.parse_args()
+    try:
+        _, config = get_project_files(args.project_dir.resolve())
+        tts = config.get("tts", {})
+        serve = tts.get("serve", {}) if isinstance(tts, dict) else {}
+        if not isinstance(serve, dict):
+            raise ProjectError("render_config.json 的 tts.serve 必须是对象")
+        base_url = str(serve.get("base_url", "http://127.0.0.1:8080"))
+        token_env = str(serve.get("token_env", "YOVOICE_API_TOKEN"))
+        token = os.environ.get(token_env, "")
+        client = YoVoiceServeClient(base_url, token, request_timeout_sec=float(serve.get("request_timeout_sec", 30)))
+        status = client.get_status()
+        models = client.get_models()
+        model_id = str(tts.get("model", ""))
+        model_entries = [x for x in walk(models) if model_id and any(str(x.get(k, "")) == model_id for k in ("id", "modelId", "model_id"))]
+        openapi = client.get_openapi()
+        props = sorted(_request_body_properties(openapi))
+        paths = sorted((openapi or {}).get("paths", {}).keys())
+        print(f"YoVoice serve: {base_url}")
+        print(f"Status: {json.dumps(status, ensure_ascii=False)}")
+        print(f"Configured model: {model_id or '(not set)'}")
+        print("Model in /v1/models: " + ("found" if model_entries else "not confirmed; inspect /v1/models below"))
+        if model_entries:
+            print(json.dumps(model_entries[0], ensure_ascii=False, indent=2)[:5000])
+        else:
+            print("/v1/models response:")
+            print(json.dumps(models, ensure_ascii=False, indent=2)[:6000])
+        if openapi:
+            print("PUT /v1/jobs/{requestId} properties:")
+            print(", ".join(props) if props else "(could not infer; check /docs/openapi.json)")
+            print("Transcribe endpoint in OpenAPI: " + ("yes" if any("transcrib" in p.lower() for p in paths) else "no"))
+        else:
+            print("OpenAPI discovery unavailable; open this URL manually:")
+            print(base_url.rstrip("/") + "/docs/openapi.json")
+        if not model_entries:
+            print("[WARN] 无法从 /v1/models 响应中自动匹配配置模型；实际生成时由服务端再次校验。")
+        return 0
+    except (ProjectError, ValueError, TypeError, KeyError) as exc:
+        print(f"检查失败：{exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
