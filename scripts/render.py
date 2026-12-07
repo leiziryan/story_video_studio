@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from common import (
-    ProjectError, find_image, find_voice, get_project_files,
+    ProjectError, find_image, find_video, find_voice, get_project_files,
     probe_duration, require_tool, run_command,
 )
 from camera_motion import CameraMotionError, render_motion_clip
@@ -185,6 +185,87 @@ def subtitle_filter(subtitle_path: Path, config: dict[str, Any]) -> str:
     return f"subtitles=filename='{path_value}':force_style='{style_value}'"
 
 
+
+
+def render_video_source_clip(
+    ffmpeg: str,
+    ffprobe: str,
+    shot_id: str,
+    source_path: Path,
+    output_path: Path,
+    duration: float,
+    video: dict[str, Any],
+) -> None:
+    """Normalize a generated Wan clip to the narration-driven shot duration."""
+    width = int(video.get("width", 1080))
+    height = int(video.get("height", 1920))
+    fps = int(video.get("fps", 30))
+    fit_mode = str(video.get("fit_mode", "contain"))
+    background_color = str(video.get("background_color", "0x111111"))
+    source_duration = probe_duration(source_path, ffprobe)
+    filters = ["setpts=PTS-STARTPTS", f"fps={fps}"]
+    if source_duration + 0.02 < duration:
+        filters.append(
+            f"tpad=stop_mode=clone:stop_duration={fmt(duration - source_duration + 0.1)}"
+        )
+    filters.append(f"trim=duration={fmt(duration)}")
+    if fit_mode == "contain":
+        filters.extend([
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease",
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={background_color}",
+        ])
+    elif fit_mode == "cover":
+        filters.extend([
+            f"scale={width}:{height}:force_original_aspect_ratio=increase",
+            f"crop={width}:{height}",
+        ])
+    else:
+        raise ProjectError("video.fit_mode 只能是 contain 或 cover")
+    filters.extend(["setsar=1", "format=yuv420p"])
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(source_path),
+        "-vf", ",".join(filters),
+        "-an", "-t", fmt(duration), "-r", str(fps),
+        "-c:v", "libx264", "-preset", str(video.get("intermediate_preset", "ultrafast")),
+        "-crf", str(int(video.get("intermediate_crf", 20))),
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output_path),
+    ]
+    run_command(command)
+    print(
+        f"渲染视频分镜 {shot_id}：Wan {source_duration:.2f}s，"
+        f"时间轴 {duration:.2f}s（短片段尾帧定格补齐）"
+    )
+
+
+def resolve_visual_mode(
+    shot: dict[str, Any],
+    image_path: Path | None,
+    video_path: Path | None,
+    fallback_to_image: bool,
+) -> str:
+    requested = str(shot.get("visual_mode", "image")).lower()
+    shot_id = str(shot.get("id", "unknown"))
+    if requested not in {"image", "video"}:
+        raise ProjectError(f"分镜 {shot_id}.visual_mode 只能是 image 或 video")
+    if requested == "video":
+        if video_path is not None:
+            return "video"
+        if fallback_to_image and image_path is not None:
+            print(f"[WARN] {shot_id} 的 Wan 视频不存在，按配置回退到静态图")
+            return "image"
+        raise ProjectError(
+            f"分镜 {shot_id} 标记为 video，但缺少 assets/videos/{shot_id}.mp4。"
+            f"请先运行 python scripts/generate_video.py PROJECT --shot {shot_id}，"
+            "或设置 video_generation.fallback_to_image=true 允许静态图回退。"
+        )
+    if image_path is None:
+        raise ProjectError(f"缺少静态图：assets/images/{shot_id}.png（支持 png/jpg/jpeg/webp）")
+    return "image"
+
+
 def render_video_timeline(
     ffmpeg: str,
     clip_paths: list[Path],
@@ -356,7 +437,7 @@ def mux_video_audio(ffmpeg: str, video_path: Path, audio_path: Path, output_path
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="把分镜图片、旁白、字幕、转场和镜头运动合成为 MP4")
+    parser = argparse.ArgumentParser(description="把静态图片/AI视频、旁白、字幕、转场和镜头运动合成为 MP4")
     parser.add_argument("project_dir", type=Path, help="项目目录，例如 projects/demo")
     args = parser.parse_args()
 
@@ -391,10 +472,16 @@ def main() -> int:
             raise ProjectError("启用转场时 timing.tail_padding_sec 应大于 0")
 
         seen: set[str] = set()
-        image_paths: list[Path] = []
+        image_paths: list[Path | None] = []
+        video_paths: list[Path | None] = []
+        visual_modes: list[str] = []
         voice_paths: list[Path] = []
         voice_durations: list[float] = []
         shot_ids: list[str] = []
+        video_generation_config = config.get("video_generation", {})
+        if not isinstance(video_generation_config, dict):
+            raise ProjectError("video_generation 必须是 JSON 对象")
+        fallback_to_image = bool(video_generation_config.get("fallback_to_image", False))
         for index, shot in enumerate(shots, start=1):
             if not isinstance(shot, dict):
                 raise ProjectError(f"第 {index} 个分镜必须是对象")
@@ -402,14 +489,17 @@ def main() -> int:
             if not shot_id or shot_id in seen:
                 raise ProjectError(f"分镜 ID 缺失或重复：{shot_id!r}")
             seen.add(shot_id)
-            image_path, voice_path = find_image(project_dir, shot_id), find_voice(project_dir, shot_id)
-            if image_path is None:
-                raise ProjectError(f"缺少分镜图片：assets/images/{shot_id}.png（支持 png/jpg/jpeg/webp）")
+            image_path = find_image(project_dir, shot_id)
+            video_path = find_video(project_dir, shot_id)
+            visual_mode = resolve_visual_mode(shot, image_path, video_path, fallback_to_image)
+            voice_path = find_voice(project_dir, shot_id)
             if voice_path is None:
                 raise ProjectError(f"缺少分镜旁白：assets/voice/{shot_id}.wav（支持常见音频格式）")
             if not str(shot.get("narration", "")).strip():
                 raise ProjectError(f"分镜 {shot_id} 缺少 narration")
             image_paths.append(image_path)
+            video_paths.append(video_path)
+            visual_modes.append(visual_mode)
             voice_paths.append(voice_path)
             voice_durations.append(probe_duration(voice_path, ffprobe))
             shot_ids.append(shot_id)
@@ -437,12 +527,24 @@ def main() -> int:
         shot_dir.mkdir(parents=True, exist_ok=True)
         clip_paths: list[Path] = []
         for index, shot in enumerate(shots):
-            motion, zoom_factor = get_motion_for_shot(shot, animation)
             clip_path = shot_dir / f"{shot_ids[index]}_video.mp4"
-            render_one_shot_visual(
-                ffmpeg, shot_ids[index], image_paths[index], clip_path,
-                shot_durations[index], video, motion, zoom_factor, animation,
-            )
+            if visual_modes[index] == "video":
+                source_video = video_paths[index]
+                if source_video is None:
+                    raise ProjectError(f"视频分镜 {shot_ids[index]} 缺少 Wan MP4")
+                render_video_source_clip(
+                    ffmpeg, ffprobe, shot_ids[index], source_video,
+                    clip_path, shot_durations[index], video,
+                )
+            else:
+                image_path = image_paths[index]
+                if image_path is None:
+                    raise ProjectError(f"静态分镜 {shot_ids[index]} 缺少图片")
+                motion, zoom_factor = get_motion_for_shot(shot, animation)
+                render_one_shot_visual(
+                    ffmpeg, shot_ids[index], image_path, clip_path,
+                    shot_durations[index], video, motion, zoom_factor, animation,
+                )
             clip_paths.append(clip_path)
 
         subtitles_enabled = bool(subtitle_config.get("enabled", True))
@@ -492,6 +594,7 @@ def main() -> int:
         print(f"总时长：{total_duration:.2f}s")
         print(f"字幕烧录：{'开启' if subtitle_for_video else '关闭'}")
         print(f"转场：{transitions_config.get('default_type', 'dissolve')}（可按分镜覆盖）")
+        print(f"画面模式：静态图 {visual_modes.count('image')} 镜，AI 视频 {visual_modes.count('video')} 镜")
         print(f"镜头运动默认值：{animation.get('default_motion', 'zoom_in')}")
         if srt_path:
             print(f"SRT：{srt_path}")
