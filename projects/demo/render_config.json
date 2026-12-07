@@ -43,7 +43,7 @@
     "output_srt": "build/subtitles.srt",
     "max_chars_per_line": 12,
     "font_name": "PingFang SC",
-    "font_size": 36,
+    "font_size": 80,
     "primary_colour": "&H00FFFFFF",
     "outline_colour": "&H99000000",
     "outline": 2,
