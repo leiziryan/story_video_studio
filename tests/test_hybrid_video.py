@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from common import ProjectError  # noqa: E402
 from generate_video import (  # noqa: E402
     build_prompt,
+    build_task_fingerprint_options,
     build_video_parameters,
     build_wan_request_payload,
     image_data_uri,
@@ -38,21 +39,37 @@ class HybridVideoTests(unittest.TestCase):
         self.assertEqual(params["shot_type"], "single")
 
     def test_negative_prompt_is_sent_in_input_and_audio_is_disabled(self):
+        shot = {
+            "id": "shot_001",
+            "video_prompt": "小男孩向前跑",
+            "video_negative_prompt": "不要改变人物服装",
+            "video_duration_sec": 5,
+        }
+        config = {"model": "wan2.6-i2v-flash", "audio": False}
+        params = build_video_parameters(shot, config, "720P", 5)
         payload = build_wan_request_payload(
-            {
-                "id": "shot_001",
-                "video_prompt": "小男孩向前跑",
-                "video_negative_prompt": "不要改变人物服装",
-                "video_duration_sec": 5,
-            },
+            shot,
             "data:image/jpeg;base64,AAAA",
-            {"model": "wan2.6-i2v-flash", "audio": False},
+            config,
             "720P",
             5,
         )
         self.assertEqual(payload["input"]["negative_prompt"], "不要改变人物服装")
         self.assertNotIn("negative_prompt", payload["parameters"])
         self.assertIs(payload["parameters"]["audio"], False)
+        self.assertEqual(params, payload["parameters"])
+
+        # The preflight fingerprint and the post-submit fingerprint must be
+        # identical so a task can resume instead of being submitted twice.
+        preflight_options = build_task_fingerprint_options(
+            config["model"], params, shot["video_negative_prompt"]
+        )
+        submitted_options = build_task_fingerprint_options(
+            payload["model"],
+            payload["parameters"],
+            payload["input"]["negative_prompt"],
+        )
+        self.assertEqual(preflight_options, submitted_options)
 
     def test_wan_duration_is_limited_to_two_through_fifteen_seconds(self):
         with self.assertRaises(ProjectError):
