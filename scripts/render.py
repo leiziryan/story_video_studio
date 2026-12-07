@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import re
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +13,7 @@ from common import (
     probe_duration, require_tool, run_command,
 )
 from camera_motion import CameraMotionError, render_motion_clip
-from subtitle_builder import build_ass
+from subtitle_builder import build_srt
 
 ALLOWED_TRANSITIONS = {
     "fade", "fadeblack", "fadewhite", "dissolve",
@@ -144,118 +143,12 @@ def render_one_shot_visual(
     )
 
 
-def wrap_subtitle_text(text: str, max_chars_per_line: int) -> list[str]:
-    text = re.sub(r"\s+", " ", text.strip())
-    if not text:
-        return []
-    lines: list[str] = []
-    while len(text) > max_chars_per_line:
-        # Prefer a natural pause near the line limit, otherwise hard-wrap.
-        split_at = max_chars_per_line
-        min_break = max(4, max_chars_per_line // 2)
-        for index in range(max_chars_per_line, min_break - 1, -1):
-            if text[index - 1] in "，、,；;：: ":
-                split_at = index
-                break
-        lines.append(text[:split_at].strip())
-        text = text[split_at:].strip()
-    if text:
-        lines.append(text)
-    return lines
-
-
-def split_subtitle_cues(text: str, max_chars_per_line: int) -> list[str]:
-    """Split narration by sentence punctuation, then keep each cue to max two lines."""
-    max_chars = max_chars_per_line * 2
-    sentence_parts = [part.strip() for part in re.split(r"(?<=[。！？!?；;])", text.strip()) if part.strip()]
-    if not sentence_parts and text.strip():
-        sentence_parts = [text.strip()]
-
-    cues: list[str] = []
-    for sentence in sentence_parts:
-        if len(sentence) <= max_chars:
-            cues.append(sentence)
-            continue
-        # Split a long sentence on commas/pauses before resorting to character wrapping.
-        comma_parts = [p for p in re.split(r"(?<=[，、,])", sentence) if p]
-        pending = ""
-        for part in comma_parts:
-            if len(part) > max_chars:
-                if pending:
-                    cues.append(pending)
-                    pending = ""
-                for start in range(0, len(part), max_chars):
-                    cues.append(part[start:start + max_chars])
-            elif pending and len(pending) + len(part) > max_chars:
-                cues.append(pending)
-                pending = part
-            else:
-                pending += part
-        if pending:
-            cues.append(pending)
-    return cues or [text.strip()]
-
-
-def srt_timestamp(seconds: float) -> str:
-    milliseconds = max(0, int(round(seconds * 1000)))
-    hours, remainder = divmod(milliseconds, 3_600_000)
-    minutes, remainder = divmod(remainder, 60_000)
-    secs, millis = divmod(remainder, 1000)
-    return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
-
-
-def build_srt(
-    shots: list[dict[str, Any]],
-    shot_starts: dict[str, float],
-    voice_durations: dict[str, float],
-    subtitle_config: dict[str, Any],
-) -> str:
-    max_chars = int(subtitle_config.get("max_chars_per_line", 16))
-    if max_chars < 6 or max_chars > 40:
-        raise ProjectError("subtitles.max_chars_per_line 必须在 6 到 40 之间")
-    entries: list[str] = []
-    cue_index = 1
-    for shot in shots:
-        shot_id = str(shot["id"])
-        text = str(shot.get("subtitle_text", shot.get("narration", ""))).strip()
-        duration = voice_durations[shot_id]
-        if not text:
-            continue
-        cues = split_subtitle_cues(text, max_chars)
-        # Keep subtitles readable: merge cues when the WAV is too short for all of them.
-        while len(cues) > 1 and duration / len(cues) < 0.75:
-            cues = ["".join(cues)]
-        weights = [max(1, len(re.sub(r"\s+", "", cue))) for cue in cues]
-        total_weight = sum(weights)
-        elapsed = 0.0
-        shot_start = shot_starts[shot_id]
-        for cue, weight in zip(cues, weights):
-            local_start = duration * elapsed / total_weight
-            elapsed += weight
-            local_end = duration * elapsed / total_weight
-            lines = wrap_subtitle_text(cue, max_chars)
-            # Last-resort safety: no more than two display lines per cue.
-            if len(lines) > 2:
-                lines = [lines[0], "".join(lines[1:])]
-            rendered_lines = "\n".join(lines)
-            entries.append(
-                f"{cue_index}\n{srt_timestamp(shot_start + local_start)} --> "
-                f"{srt_timestamp(shot_start + local_end)}\n{rendered_lines}"
-            )
-            cue_index += 1
-    return "\n\n".join(entries) + ("\n" if entries else "")
-
-
 def escape_filter_quoted(value: str) -> str:
     """Escape a value placed inside a single-quoted FFmpeg filter option."""
     return value.replace("\\", "\\\\").replace("'", "\\'").replace(":", "\\:")
 
 
 def subtitle_filter(subtitle_path: Path, config: dict[str, Any]) -> str:
-    if subtitle_path.suffix.lower() == ".ass":
-        # ASS carries its own styles and karaoke tags; do not override them with force_style.
-        path_value = escape_filter_quoted(str(subtitle_path.resolve()))
-        return f"subtitles=filename='{path_value}'"
     font_name = str(config.get("font_name", "PingFang SC")).replace(",", " ")
     font_size = int(config.get("font_size", 12))
     outline = valid_number(config.get("outline", 3), "subtitles.outline", 0, 10)
@@ -543,47 +436,18 @@ def main() -> int:
 
         subtitles_enabled = bool(subtitle_config.get("enabled", True))
         burn_in = bool(subtitle_config.get("burn_in", True))
-        word_highlight = subtitle_config.get("word_highlight", {})
-        if isinstance(word_highlight, bool):
-            word_highlight_enabled = word_highlight
-        elif isinstance(word_highlight, dict):
-            word_highlight_enabled = bool(word_highlight.get("enabled", False))
-        else:
-            raise ProjectError("subtitles.word_highlight 必须是布尔值或对象")
-
         subtitle_path: Path | None = None
         srt_path: Path | None = None
-        ass_path: Path | None = None
         if subtitles_enabled:
             srt_rel = str(subtitle_config.get("output_srt", "build/subtitles.srt"))
             srt_path = (project_dir / srt_rel).resolve()
             srt_path.parent.mkdir(parents=True, exist_ok=True)
-            if word_highlight_enabled:
-                alignment_config = config.get("alignment", {})
-                if not isinstance(alignment_config, dict):
-                    raise ProjectError("alignment 必须是 JSON 对象")
-                ass_rel = str(subtitle_config.get("output_ass", "build/subtitles.ass"))
-                ass_path = (project_dir / ass_rel).resolve()
-                ass_path.parent.mkdir(parents=True, exist_ok=True)
-                subtitle_render_config = dict(subtitle_config)
-                subtitle_render_config.setdefault("play_res_x", width)
-                subtitle_render_config.setdefault("play_res_y", height)
-                ass_text, aligned_srt = build_ass(
-                    shots, shot_starts, dict(zip(shot_ids, voice_durations)),
-                    project_dir, subtitle_render_config, alignment_config,
-                )
-                ass_path.write_text(ass_text, encoding="utf-8-sig")
-                srt_path.write_text(aligned_srt, encoding="utf-8-sig")
-                subtitle_path = ass_path
-                print(f"逐字高亮 ASS 已生成：{ass_path}")
-                print(f"对齐 SRT 已生成：{srt_path}")
-            else:
-                srt_path.write_text(
-                    build_srt(shots, shot_starts, dict(zip(shot_ids, voice_durations)), subtitle_config),
-                    encoding="utf-8-sig",
-                )
-                subtitle_path = srt_path
-                print(f"字幕文件已生成：{srt_path}")
+            srt_text = build_srt(
+                shots, shot_starts, dict(zip(shot_ids, voice_durations)), subtitle_config
+            )
+            srt_path.write_text(srt_text, encoding="utf-8-sig")
+            subtitle_path = srt_path
+            print(f"无标点语义片段字幕已生成：{srt_path}")
         if not burn_in:
             subtitle_for_video = None
         else:
@@ -615,8 +479,6 @@ def main() -> int:
         print(f"镜头运动默认值：{animation.get('default_motion', 'zoom_in')}")
         if srt_path:
             print(f"SRT：{srt_path}")
-        if ass_path:
-            print(f"ASS 逐字高亮：{ass_path}")
         print(f"MP4：{output_path}")
         return 0
     except (ProjectError, ValueError, TypeError, KeyError) as exc:

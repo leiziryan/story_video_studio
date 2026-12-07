@@ -173,36 +173,9 @@ def main() -> int:
         max_chars = int(subtitles.get("max_chars_per_line", 16))
         if not 6 <= max_chars <= 40:
             raise ProjectError("subtitles.max_chars_per_line 必须在 6 到 40 之间")
-        word_highlight = subtitles.get("word_highlight", {})
-        if isinstance(word_highlight, bool):
-            word_highlight_enabled = word_highlight
-        elif isinstance(word_highlight, dict):
-            word_highlight_enabled = bool(word_highlight.get("enabled", False))
-        else:
-            raise ProjectError("subtitles.word_highlight 必须是布尔值或对象")
-        if word_highlight_enabled and subtitles_enabled:
-            alignment = config.get("alignment", {})
-            if not isinstance(alignment, dict):
-                raise ProjectError("alignment 必须是 JSON 对象")
-            alignment_dir = project_dir / str(alignment.get("output_dir", "build/alignment"))
-            for shot_id in seen:
-                alignment_path = alignment_dir / f"{shot_id}.json"
-                if not alignment_path.is_file():
-                    missing.append(f"缺少逐字时间戳：{alignment_path.relative_to(project_dir)}（运行 align_narration.py）")
-                else:
-                    try:
-                        payload = json.loads(alignment_path.read_text(encoding="utf-8-sig"))
-                        if not isinstance(payload.get("words"), list) or not payload["words"]:
-                            missing.append(f"对齐 JSON 缺少 words：{alignment_path.relative_to(project_dir)}")
-                    except (OSError, json.JSONDecodeError, AttributeError):
-                        missing.append(f"对齐 JSON 无法解析：{alignment_path.relative_to(project_dir)}")
-
         tts = config.get("tts", {})
         if not isinstance(tts, dict):
             raise ProjectError("tts 必须是 JSON 对象")
-        alignment = config.get("alignment", {})
-        if not isinstance(alignment, dict):
-            raise ProjectError("alignment 必须是 JSON 对象")
 
         audio = config.get("audio", {})
         bg = audio.get("background_music")
