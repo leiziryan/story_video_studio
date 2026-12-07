@@ -107,24 +107,25 @@ def build_prompt(shot: dict[str, Any]) -> str:
     prompt = str(shot.get("video_prompt", "")).strip()
     if not prompt:
         raise ProjectError(f"视频分镜 {shot.get('id')} 缺少 video_prompt")
+
     continuity = shot.get("continuity", {})
     if not isinstance(continuity, dict):
         raise ProjectError(f"分镜 {shot.get('id')} 的 continuity 必须是对象")
-    start_state = continuity.get("start_state")
-    if isinstance(start_state, dict):
-        start_text = json.dumps(start_state, ensure_ascii=False, separators=(",", ":"))
-        prompt += f"。本段开场必须符合以下连续性状态：{start_text}"
-    end_state = continuity.get("end_state")
-    if isinstance(end_state, dict):
-        end_text = json.dumps(end_state, ensure_ascii=False, separators=(",", ":"))
-        prompt += f"。本段最后一帧必须停留在以下状态：{end_text}"
+
+    # start_state/end_state remain in story.json for continuity validation and
+    # downstream workflows. video_prompt already describes this shot's action
+    # from its opening state to its ending state, so serializing the full state
+    # objects here would duplicate large amounts of text in the Wan prompt.
     prompt += (
         "。以提供的输入图像作为第一帧；保持角色身份、脸部、发型、服装、体型比例、"
         "道具数量和状态、场景地标、光线方向与美术风格不变。"
         "只生成一个连续镜头，不切换场景，不增加或删除角色，不生成字幕、文字、水印、Logo 或任何声音。"
     )
     if len(prompt) > 1500:
-        raise ProjectError(f"分镜 {shot.get('id')} 的 Wan video_prompt 超过 1500 字符")
+        raise ProjectError(
+            f"分镜 {shot.get('id')} 的最终 Wan prompt 为 {len(prompt)} 字符，"
+            "超过 1500 字符上限；请精简 video_prompt"
+        )
     return prompt
 
 
