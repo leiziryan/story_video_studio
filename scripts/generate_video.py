@@ -137,6 +137,22 @@ def task_fingerprint(image_path: Path, prompt: str, params: dict[str, Any]) -> s
     return digest.hexdigest()
 
 
+def build_task_fingerprint_options(
+    model: str, parameters: dict[str, Any], negative_prompt: str
+) -> dict[str, Any]:
+    # negative_prompt belongs to input, not parameters. Keep it separate so
+    # a saved task fingerprint matches the same request on a later resume.
+    normalized_parameters = dict(parameters)
+    normalized_parameters.pop("negative_prompt", None)
+    return {
+        "model": model,
+        "parameters": normalized_parameters,
+        "negative_prompt": negative_prompt.strip(),
+    }
+
+
+
+
 
 
 def build_video_parameters(
@@ -346,8 +362,6 @@ def main() -> int:
                 raise ProjectError(f"{shot_id} 的 video_negative_prompt 超过 500 字符")
             params = build_video_parameters(shot, config, resolution, default_duration)
             duration = int(params["duration"])
-            if negative:
-                params["negative_prompt"] = negative
 
             video_path = project_dir / "assets" / "videos" / f"{shot_id}.mp4"
             if video_path.is_file() and video_path.stat().st_size > 1024 and not args.force:
@@ -403,11 +417,11 @@ def main() -> int:
                     actual_keyframe = Path(temp_context.name) / f"{previous_id}_last_frame.jpg"
                     extract_last_frame(previous_video, actual_keyframe, ffmpeg)
                 prompt_text = build_prompt(shot)
-                fingerprint_options = {
-                    "model": str(config.get("model", "wan2.6-i2v-flash")),
-                    "parameters": params,
-                    "negative_prompt": str(shot.get("video_negative_prompt", config.get("negative_prompt", ""))).strip(),
-                }
+                fingerprint_options = build_task_fingerprint_options(
+                    str(config.get("model", "wan2.6-i2v-flash")),
+                    params,
+                    str(shot.get("video_negative_prompt", config.get("negative_prompt", ""))),
+                )
                 fingerprint = task_fingerprint(actual_keyframe, prompt_text, fingerprint_options)
                 record = state.get(shot_id, {})
                 task_id = None
@@ -424,11 +438,11 @@ def main() -> int:
                         shot, image_data_uri(actual_keyframe), config, resolution, default_duration
                     )
                     prompt_text = payload["input"]["prompt"]
-                    fingerprint_options = {
-                        "model": payload["model"],
-                        "parameters": payload["parameters"],
-                        "negative_prompt": payload["input"].get("negative_prompt", ""),
-                    }
+                    fingerprint_options = build_task_fingerprint_options(
+                        payload["model"],
+                        payload["parameters"],
+                        payload["input"].get("negative_prompt", ""),
+                    )
                     fingerprint = task_fingerprint(actual_keyframe, prompt_text, fingerprint_options)
                     created = client.create_task(payload)
                     output = created["output"]
