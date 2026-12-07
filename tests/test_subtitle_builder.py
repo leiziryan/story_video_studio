@@ -43,7 +43,7 @@ class SemanticSubtitleTests(unittest.TestCase):
         self.assertNotIn("\\N", srt)
         # Validate displayed cue text only; SRT timestamps necessarily contain punctuation.
         for block in blocks:
-            cue_text = block.split("\\n", 2)[2]
+            cue_text = block.split("\n", 2)[2]
             for char in cue_text:
                 self.assertFalse(unicodedata.category(char).startswith("P"), repr(char))
 

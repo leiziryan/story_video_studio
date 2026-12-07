@@ -355,7 +355,7 @@ python scripts/generate_tts.py projects/demo --shot shot_002 --force
 python scripts/render.py projects/demo
 ```
 
-## 9. TTS 耗时与批量处理策略
+## 8. TTS 耗时与批量处理策略
 
 YoVoice CLI 模式下，重复执行 `generate` 命令可能反复加载模型。因此 CLI 后端的 `--all` 是顺序批处理器，不是单次加载模型后在同一个进程中连续生成全部 WAV。
 
@@ -371,7 +371,7 @@ serve 后端通过常驻 HTTP 服务复用已初始化的推理引擎，理论�
 
 此前在参考文本尚未正确传入 serve 的阶段得到的 CLI/serve 耗时数据，不应作为同等输入条件下的性能对比。应在 referenceText 修复后重新测试。
 
-## 10. 其他视频功能
+## 8. 其他视频功能
 
 V3 已有功能保持不变：
 
@@ -395,7 +395,7 @@ V3 已有功能保持不变：
 }
 ```
 
-## 11. 错误排查
+## 8. 错误排查
 
 | 现象 | 原因与处理 |
 |---|---|
@@ -409,7 +409,7 @@ V3 已有功能保持不变：
 | serve 返回 401 / 403 | 检查服务启动时的 Token 与 `token_env` 指向的环境变量是否一致 |
 | serve 生成成功但音色与 CLI 不同 | 确认 `reference` 音频相同、`reference_text` 与录音原文完全一致，且 HTTP 请求确实包含顶层 `referenceText`；再比较模型和 `speed` 等设置 |
 
-## 12. 测试
+## 8. 测试
 
 ```bash
 python -m py_compile scripts/*.py tests/*.py
@@ -420,7 +420,7 @@ python -m unittest discover -s tests -v
 
 自动化测试使用模拟 CLI / HTTP 服务，不等同于真实模型推理。真实 TTS 和音色一致性仍需在安装了 YoVoice / CosyVoice3 的 Mac 上验证。
 
-## 13. YoVoice 常驻 serve 模式
+## 8. YoVoice 常驻 serve 模式
 
 V6 支持两种 TTS 后端，统一由 `generate_tts.py` 调用：
 
@@ -429,7 +429,7 @@ V6 支持两种 TTS 后端，统一由 `generate_tts.py` 调用：
 
 YoVoice 在本项目中只负责 TTS；字幕时间采用文本长度与标点停顿估算，不需要 ASR。
 
-### 13.1 serve 模式的关键限制
+### 8.1 serve 模式的关键限制
 
 1. `serve` 独占其 `--data-dir`。同一数据目录不能同时被桌面 App、其他 CLI 命令或第二个 serve 进程使用。
 2. HTTP 服务一次只处理一个上传或生成任务，不维护服务端队列；本项目客户端会串行提交每个 shot，并在服务繁忙时重试。
@@ -438,7 +438,7 @@ YoVoice 在本项目中只负责 TTS；字幕时间采用文本长度与标点�
 5. 每个任务使用 32 位十六进制 `requestId`。项目将 requestId、参数指纹和任务状态写入 `build/yovoice_serve_state.json`，便于进程中断后恢复查询 / 下载。参数变化或强制重做时使用新的 requestId。
 6. 服务默认只监听 `127.0.0.1:8080`。本地单机使用时不要改成 `0.0.0.0`；跨机器访问需妥善配置 Token，非可信网络必须使用 HTTPS。
 
-### 13.2 启动 YoVoice 服务
+### 8.2 启动 YoVoice 服务
 
 先完全退出 YoVoice 桌面 App，确认没有其他 `yovoice` CLI 占用默认数据目录。打开终端 A：
 
@@ -474,7 +474,7 @@ curl -sS \
 
 如果出现 `ConnectionRefusedError`，说明当前没有进程监听该地址 / 端口；先恢复 `yovoice serve`，再检查 API。
 
-### 13.3 检查服务、模型与 Generation Schema
+### 8.3 检查服务、模型与 Generation Schema
 
 运行项目检查脚本：
 
@@ -509,7 +509,7 @@ YoVoice v0.9.7 的生成请求在 OpenAPI 中通过 `components.requestBodies.Ge
 
 因此，本项目 serve 客户端将 `tts.reference_text` 映射为 HTTP 顶层 `referenceText`。不要再配置旧的 `reference_text_field: "auto"`，也不要把参考文本塞入 `modelOptions.cosyvoice3.reference_text`。
 
-### 13.4 切换项目到 serve 后端
+### 8.4 切换项目到 serve 后端
 
 在 `projects/demo/render_config.json` 中设置：
 
@@ -546,7 +546,7 @@ YoVoice v0.9.7 的生成请求在 OpenAPI 中通过 `components.requestBodies.Ge
 - `token_env` 指向环境变量名称，不是 Token 本身。避免把真实 Token 写入 `render_config.json`。
 - 旧配置中的 `reference_text_field` 已不再使用，应从 `serve` 子配置中删除。
 
-### 13.5 单个或批量生成
+### 8.5 单个或批量生成
 
 CLI 和 serve 完全使用相同命令：
 
@@ -570,7 +570,7 @@ python scripts/generate_tts.py projects/demo --shot shot_001 --force
 - 任务运行期间按 `poll_interval_sec` 轮询；完成后从 `downloadPath` 下载 WAV，校验 RIFF/WAVE，再原子替换目标文件。
 - `--force` 会为新生成任务创建新 requestId；不要用旧 ID 修改参数，因为 API 会把不同参数的同 ID 请求视为冲突。
 
-### 13.6 TTS 生成后直接渲染
+### 8.6 TTS 生成后直接渲染
 
 全部 WAV 生成完成后，无需停止 serve，也无需运行 ASR。直接执行：
 
@@ -579,7 +579,7 @@ python scripts/generate_tts.py projects/demo --shot shot_001 --force
 
 字幕使用分镜旁白文本和实际 WAV 时长估算 Segment 时间，整个字幕流程不依赖 YoVoice 的转写命令或 Qwen3-ASR 模型。
 
-### 13.7 端到端模拟 API 测试
+### 8.7 端到端模拟 API 测试
 
 当前自动化测试使用本地模拟 HTTP 服务，覆盖认证、参考音色上传、异步任务提交 / 轮询、下载 WAV、参考文本参数传递、音色缓存及强制重做逻辑：
 
@@ -589,7 +589,7 @@ python -m unittest discover -s tests -v
 
 模拟 API 测试验证的是客户端请求和状态管理逻辑，不代表已经在所有 YoVoice 版本上完成真实模型推理。真实生成仍需要在安装了 YoVoice、CosyVoice3 模型的 Mac 上验证。
 
-### 13.8 在 Mac mini M4 上比较 CLI 与 serve 耗时
+### 8.8 在 Mac mini M4 上比较 CLI 与 serve 耗时
 
 选择相同的 3–5 个分镜，确保 WAV 都会被重新生成。两次测试必须使用相同旁白文本、参考音频、参考文本、模型和 `speed` 等参数：
 
