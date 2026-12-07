@@ -13,6 +13,8 @@ class SubtitleStyleTests(unittest.TestCase):
         result = subtitle_filter(Path("build/subtitles.srt"), {})
         self.assertIn("FontSize=36", result)
         self.assertIn("Alignment=2", result)
+        self.assertIn("PlayResX=1080", result)
+        self.assertIn("PlayResY=1920", result)
 
     def test_configured_style_uses_safe_portrait_size(self):
         result = subtitle_filter(
@@ -28,11 +30,15 @@ class SubtitleStyleTests(unittest.TestCase):
                 "margin_v": 100,
                 "primary_colour": "&H00FFFFFF",
                 "outline_colour": "&H99000000",
+                "play_res_x": 720,
+                "play_res_y": 1280,
             },
         )
         self.assertIn("FontSize=36", result)
         self.assertIn("Outline=2", result)
         self.assertIn("MarginV=100", result)
+        self.assertIn("PlayResX=720", result)
+        self.assertIn("PlayResY=1280", result)
 
     def test_legacy_font_alignment_and_margin_cannot_break_layout(self):
         result = subtitle_filter(
@@ -42,6 +48,8 @@ class SubtitleStyleTests(unittest.TestCase):
         self.assertIn("FontSize=36", result)
         self.assertIn("Alignment=2", result)
         self.assertIn("MarginV=180", result)
+        self.assertIn("PlayResX=1080", result)
+        self.assertIn("PlayResY=1920", result)
         self.assertNotIn("FontSize=64", result)
         self.assertNotIn("Alignment=5", result)
         self.assertNotIn("MarginV=900", result)

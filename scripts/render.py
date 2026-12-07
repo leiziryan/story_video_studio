@@ -168,11 +168,16 @@ def subtitle_filter(subtitle_path: Path, config: dict[str, Any]) -> str:
     alignment = 2
     primary = str(config.get("primary_colour", "&H00FFFFFF"))
     outline_colour = str(config.get("outline_colour", "&H99000000"))
+    play_res_x = int(config.get("play_res_x", 1080))
+    play_res_y = int(config.get("play_res_y", 1920))
+    if play_res_x <= 0 or play_res_y <= 0:
+        raise ProjectError("字幕画布分辨率 play_res_x / play_res_y 必须为正数")
     style = (
         f"FontName={font_name},FontSize={font_size},PrimaryColour={primary},"
         f"OutlineColour={outline_colour},BorderStyle=1,Outline={fmt(outline)},"
         f"Shadow={fmt(shadow)},Alignment={alignment},MarginV={margin_v},"
-        f"MarginL={margin_l},MarginR={margin_r},WrapStyle=2"
+        f"MarginL={margin_l},MarginR={margin_r},WrapStyle=2,"
+        f"PlayResX={play_res_x},PlayResY={play_res_y}"
     )
     path_value = escape_filter_quoted(str(subtitle_path.resolve()))
     style_value = escape_filter_quoted(style)
@@ -461,10 +466,15 @@ def main() -> int:
             subtitle_for_video = subtitle_path
 
         video_only_path = build_dir / "video_only.mp4"
+        subtitle_render_config = dict(subtitle_config)
+        # SRT has no PlayRes canvas. Supply the actual output resolution as ASS
+        # script-info overrides so libass does not use its 384x288 fallback.
+        subtitle_render_config["play_res_x"] = width
+        subtitle_render_config["play_res_y"] = height
         render_video_timeline(
             ffmpeg, clip_paths, transitions, shot_durations,
             width, height, fps, video_only_path,
-            subtitle_for_video, subtitle_config, video,
+            subtitle_for_video, subtitle_render_config, video,
         )
         audio_only_path = build_dir / "audio_mix.m4a"
         render_audio_mix(
