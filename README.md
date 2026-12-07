@@ -371,7 +371,7 @@ serve 后端通过常驻 HTTP 服务复用已初始化的推理引擎，理论�
 
 此前在参考文本尚未正确传入 serve 的阶段得到的 CLI/serve 耗时数据，不应作为同等输入条件下的性能对比。应在 referenceText 修复后重新测试。
 
-## 8. 其他视频功能
+## 9. 其他视频功能
 
 V3 已有功能保持不变：
 
@@ -395,7 +395,7 @@ V3 已有功能保持不变：
 }
 ```
 
-## 8. 错误排查
+## 10. 错误排查
 
 | 现象 | 原因与处理 |
 |---|---|
@@ -409,7 +409,7 @@ V3 已有功能保持不变：
 | serve 返回 401 / 403 | 检查服务启动时的 Token 与 `token_env` 指向的环境变量是否一致 |
 | serve 生成成功但音色与 CLI 不同 | 确认 `reference` 音频相同、`reference_text` 与录音原文完全一致，且 HTTP 请求确实包含顶层 `referenceText`；再比较模型和 `speed` 等设置 |
 
-## 8. 测试
+## 11. 测试
 
 ```bash
 python -m py_compile scripts/*.py tests/*.py
@@ -420,7 +420,7 @@ python -m unittest discover -s tests -v
 
 自动化测试使用模拟 CLI / HTTP 服务，不等同于真实模型推理。真实 TTS 和音色一致性仍需在安装了 YoVoice / CosyVoice3 的 Mac 上验证。
 
-## 8. YoVoice 常驻 serve 模式
+## 12. YoVoice 常驻 serve 模式
 
 V6 支持两种 TTS 后端，统一由 `generate_tts.py` 调用：
 
