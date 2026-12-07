@@ -31,15 +31,21 @@ class DashScopeWanClient:
 
     def _request_json(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        # The video-synthesis POST must explicitly enable async execution.
+        # The task-query GET endpoint only requires Authorization; sending
+        # X-DashScope-Async on GET can trigger AccessDenied for this API.
+        if method.upper() == "POST":
+            headers["X-DashScope-Async"] = "enable"
+
         request = urllib.request.Request(
             self.base_url + path,
             data=data,
             method=method,
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-                "X-DashScope-Async": "enable",
-            },
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(request, timeout=self.request_timeout_sec) as response:
