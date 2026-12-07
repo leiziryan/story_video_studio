@@ -435,13 +435,17 @@ python scripts/prepare_tts.py projects/demo
 # 2. 使用 render_config.json 中的 tts.backend 生成所有分镜 WAV
 python scripts/generate_tts.py projects/demo --all
 
-# 3. 检查图片、WAV 和 FFmpeg 滤镜（不检查 ASR / 对齐 JSON）
+# 3. 为已标记为 video 的关键分镜生成 Wan 2.6 无声视频（先准备每镜首帧图片）
+python scripts/generate_video.py projects/demo --dry-run
+python scripts/generate_video.py projects/demo --all
+
+# 4. 检查图片、Wan 视频、WAV 和 FFmpeg 滤镜
 python scripts/validate.py projects/demo
 
-# 4. 按语义片段生成无标点 SRT（render.py 也会自动生成）
+# 5. 按语义片段生成无标点 SRT（render.py 也会自动生成）
 python scripts/subtitle_builder.py projects/demo
 
-# 5. OpenCV 运镜 + FFmpeg 转场/字幕/音频混合
+# 6. 混合静态图运镜、Wan 视频、转场/字幕/音频
 python scripts/render.py projects/demo
 ```
 
@@ -517,7 +521,7 @@ python -m py_compile scripts/*.py tests/*.py
 python -m unittest discover -s tests -v
 ```
 
-测试包括 OpenCV 运镜轨迹、语义 Segment 切分、无标点字幕文本与 SRT 时间轴，以及模拟 YoVoice CLI / HTTP API 验证 TTS 生成、已有文件跳过、`--force` 安全替换、参考音色上传与缓存、任务提交 / 轮询 / WAV 下载等。
+测试包括 OpenCV 运镜轨迹、无标点语义字幕时间轴、Wan 静音参数与预算保护、透明首帧图片转换、上一镜尾帧接续约束、混合渲染的尾帧定格补齐，以及模拟 YoVoice CLI / HTTP API 的 TTS 生成和任务恢复逻辑。
 
 自动化测试使用模拟 CLI / HTTP 服务，不等同于真实模型推理。真实 TTS 和音色一致性仍需在安装了 YoVoice / CosyVoice3 的 Mac 上验证。
 

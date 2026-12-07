@@ -18,6 +18,7 @@ from generate_video import (  # noqa: E402
     image_data_uri,
     resolve_base_url,
     validate_video_shot_budget,
+    previous_video_source_id,
 )
 from render import resolve_visual_mode, render_video_source_clip  # noqa: E402
 
@@ -97,6 +98,28 @@ class HybridVideoTests(unittest.TestCase):
             resolve_visual_mode(shot, image, None, False)
         self.assertEqual(resolve_visual_mode(shot, image, None, True), "image")
         self.assertEqual(resolve_visual_mode(shot, image, Path("shot_001.mp4"), False), "video")
+
+    def test_video_continuation_must_reference_immediately_previous_video(self):
+        shots = [
+            {"id": "shot_001", "visual_mode": "video"},
+            {
+                "id": "shot_002",
+                "visual_mode": "video",
+                "continuity": {
+                    "from_shot_id": "shot_001",
+                    "relation": "continuous_action",
+                    "wan_start_frame_source": "previous_video_last_frame",
+                },
+            },
+        ]
+        self.assertEqual(previous_video_source_id(shots[1], shots), "shot_001")
+        shots[1]["continuity"]["from_shot_id"] = "shot_000"
+        with self.assertRaises(ProjectError):
+            previous_video_source_id(shots[1], shots)
+        shots[1]["continuity"]["from_shot_id"] = "shot_001"
+        shots[0]["visual_mode"] = "image"
+        with self.assertRaises(ProjectError):
+            previous_video_source_id(shots[1], shots)
 
     def test_wan_clip_is_tpad_padded_and_audio_is_removed(self):
         with tempfile.TemporaryDirectory() as temp_dir:

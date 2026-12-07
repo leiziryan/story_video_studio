@@ -110,6 +110,10 @@ def build_prompt(shot: dict[str, Any]) -> str:
     continuity = shot.get("continuity", {})
     if not isinstance(continuity, dict):
         raise ProjectError(f"分镜 {shot.get('id')} 的 continuity 必须是对象")
+    start_state = continuity.get("start_state")
+    if isinstance(start_state, dict):
+        start_text = json.dumps(start_state, ensure_ascii=False, separators=(",", ":"))
+        prompt += f"。本段开场必须符合以下连续性状态：{start_text}"
     end_state = continuity.get("end_state")
     if isinstance(end_state, dict):
         end_text = json.dumps(end_state, ensure_ascii=False, separators=(",", ":"))
@@ -175,6 +179,34 @@ def validate_video_shot_budget(
             f"（总分镜 {len(shots)}、max_video_shots={max_count}、max_video_ratio={ratio}）。"
             "请把部分镜头改为 visual_mode=image。"
         )
+
+
+
+def previous_video_source_id(shot: dict[str, Any], shots: list[dict[str, Any]]) -> str | None:
+    continuity = shot.get("continuity", {})
+    if not isinstance(continuity, dict):
+        raise ProjectError(f"分镜 {shot.get('id')} 的 continuity 必须是对象")
+    source = str(continuity.get("wan_start_frame_source", "shot_keyframe"))
+    if source == "shot_keyframe":
+        return None
+    if source != "previous_video_last_frame":
+        raise ProjectError(f"{shot.get('id')} 的 wan_start_frame_source 不受支持：{source}")
+    if continuity.get("relation") != "continuous_action":
+        raise ProjectError(f"{shot.get('id')} 只有 continuous_action 才能使用上一视频尾帧")
+    current_id = str(shot.get("id", ""))
+    current_index = next((i for i, item in enumerate(shots) if str(item.get("id")) == current_id), -1)
+    if current_index <= 0:
+        raise ProjectError(f"{current_id} 没有可供接续的上一分镜")
+    previous_id = str(continuity.get("from_shot_id", "")).strip()
+    expected_previous_id = str(shots[current_index - 1].get("id", ""))
+    if previous_id != expected_previous_id:
+        raise ProjectError(
+            f"{current_id} 的连续性来源必须是紧邻上一镜 {expected_previous_id}，当前却是 {previous_id}"
+        )
+    previous = shots[current_index - 1]
+    if previous.get("visual_mode", "image") != "video":
+        raise ProjectError(f"{current_id} 的上一镜 {previous_id} 必须也是 video 才能使用其视频尾帧")
+    return previous_id
 
 
 def main() -> int:
@@ -262,25 +294,21 @@ def main() -> int:
             current_image = find_image(project_dir, shot_id)
             if current_image is None:
                 raise ProjectError(f"缺少视频首帧图片：assets/images/{shot_id}.png")
-            continuity = shot.get("continuity", {})
-            start_source = str(continuity.get("wan_start_frame_source", "shot_keyframe")) if isinstance(continuity, dict) else "shot_keyframe"
-            if start_source not in {"shot_keyframe", "previous_video_last_frame"}:
-                raise ProjectError(f"{shot_id} 的 wan_start_frame_source 不受支持：{start_source}")
-            if start_source == "previous_video_last_frame":
-                if not isinstance(continuity, dict) or continuity.get("relation") != "continuous_action":
-                    raise ProjectError(f"{shot_id} 只有 continuous_action 才能使用上一视频尾帧")
-                previous_id = str(continuity.get("from_shot_id", "")).strip()
-                previous = next((item for item in shots if str(item.get("id")) == previous_id), None)
-                if previous is None or previous.get("visual_mode", "image") != "video":
-                    raise ProjectError(f"{shot_id} 的上一镜必须存在且也是 video，才能接续视频尾帧")
+            previous_id = previous_video_source_id(shot, shots)
+            video_path = project_dir / "assets" / "videos" / f"{shot_id}.mp4"
+            if previous_id:
                 previous_video = find_video(project_dir, previous_id)
                 if previous_video is None:
-                    raise ProjectError(
-                        f"{shot_id} 需要上一镜 {previous_id} 的视频尾帧，请先生成上一镜："
-                        f"python scripts/generate_video.py PROJECT --shot {previous_id}"
-                    )
-            else:
-                previous_video = None
+                    previous_index = next(i for i, item in enumerate(shots) if str(item.get("id")) == previous_id)
+                    current_index = next(i for i, item in enumerate(shots) if str(item.get("id")) == shot_id)
+                    planned_ids = {str(item.get("id")) for item in targets}
+                    predecessor_will_be_generated_first = previous_id in planned_ids and previous_index < current_index
+                    current_already_exists = video_path.is_file() and not args.force
+                    if not predecessor_will_be_generated_first and not current_already_exists:
+                        raise ProjectError(
+                            f"{shot_id} 需要上一镜 {previous_id} 的视频尾帧。"
+                            "请先生成上一镜，或使用 --all 按顺序生成连续视频镜头。"
+                        )
 
             prompt = build_prompt(shot)
             negative = str(shot.get("video_negative_prompt", config.get("negative_prompt", ""))).strip()
@@ -332,16 +360,16 @@ def main() -> int:
 
         for shot, keyframe_path, video_path, prompt, duration, params in outputs:
             shot_id = str(shot["id"])
-            continuity = shot.get("continuity", {})
-            start_source = str(continuity.get("wan_start_frame_source", "shot_keyframe")) if isinstance(continuity, dict) else "shot_keyframe"
+            previous_id = previous_video_source_id(shot, shots)
             actual_keyframe = keyframe_path
             temp_context = tempfile.TemporaryDirectory(prefix=f"wan_{shot_id}_")
             try:
-                if start_source == "previous_video_last_frame":
-                    previous_id = str(continuity.get("from_shot_id"))
+                if previous_id:
                     previous_video = find_video(project_dir, previous_id)
                     if previous_video is None:
-                        raise ProjectError(f"上一镜视频不存在：{previous_id}")
+                        raise ProjectError(
+                            f"上一镜视频不存在：{previous_id}。请按镜头顺序先生成前一镜。"
+                        )
                     actual_keyframe = Path(temp_context.name) / f"{previous_id}_last_frame.jpg"
                     extract_last_frame(previous_video, actual_keyframe, ffmpeg)
                 prompt_text = build_prompt(shot)
