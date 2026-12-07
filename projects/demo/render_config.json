@@ -41,26 +41,20 @@
     "enabled": true,
     "burn_in": true,
     "output_srt": "build/subtitles.srt",
-    "max_chars_per_line": 16,
+    "max_chars_per_line": 12,
     "font_name": "PingFang SC",
-    "font_size": 64,
+    "font_size": 36,
     "primary_colour": "&H00FFFFFF",
     "outline_colour": "&H99000000",
-    "outline": 3,
-    "shadow": 0.8,
+    "outline": 2,
+    "shadow": 0.5,
     "alignment": 2,
-    "margin_v": 120,
+    "margin_v": 100,
     "margin_l": 45,
-    "margin_r": 45,
-    "word_highlight": {
-      "enabled": true
-    },
-    "output_ass": "build/subtitles.ass",
-    "highlight_colour": "&H0000D7FF",
-    "text_colour": "&H00FFFFFF"
+    "margin_r": 45
   },
   "audio": {
-    "narration_volume": 1.0,
+    "narration_volume": 1,
     "background_music": null,
     "sound_effects": []
   },
@@ -71,7 +65,7 @@
     "reference": "assets/reference/shy_girl.wav",
     "reference_text": "欢迎来到空间站，系统已启动。",
     "options": {
-      "speed": 1.0
+      "speed": 1
     },
     "text_dir": "build/tts_text",
     "output_dir": "assets/voice",
@@ -92,14 +86,5 @@
       "voice_id": null,
       "model_options_key": "cosyvoice3"
     }
-  },
-  "alignment": {
-    "cli_path": "yovoice",
-    "output_dir": "build/alignment",
-    "expected_default_model": "qwen3-asr-0.6b-q8",
-    "timeout_sec": 1800,
-    "retries": 0,
-    "extra_args": [],
-    "data_dir": null
   }
 }
