@@ -34,6 +34,11 @@ class SubtitleStyleTests(unittest.TestCase):
         self.assertIn("Outline=2", result)
         self.assertIn("MarginV=100", result)
 
+    def test_oversized_legacy_config_is_capped(self):
+        result = subtitle_filter(Path("build/subtitles.srt"), {"font_size": 64})
+        self.assertIn("FontSize=40", result)
+        self.assertNotIn("FontSize=64", result)
+
 
 if __name__ == "__main__":
     unittest.main()

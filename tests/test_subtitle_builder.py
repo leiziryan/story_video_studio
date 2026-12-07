@@ -21,6 +21,16 @@ class SemanticSubtitleTests(unittest.TestCase):
         for segment in segments:
             self.assertFalse(any(unicodedata.category(char).startswith("P") for char in segment))
 
+    def test_old_line_width_config_is_capped_for_portrait_video(self):
+        srt = build_srt(
+            [{"id": "shot_001", "narration": "一二三四五六七八九十一二三四五六七八"}],
+            {"shot_001": 0.0},
+            {"shot_001": 8.0},
+            {"max_chars_per_line": 16},
+        )
+        cue_text = srt.split("\n", 2)[2].strip()
+        self.assertTrue(all(len(line) <= 12 for line in cue_text.splitlines()))
+
     def test_generates_plain_srt_on_global_timeline_without_alignment_files(self):
         shots = [{
             "id": "shot_001",

@@ -156,9 +156,11 @@ def build_srt(
     subtitle_config: dict[str, Any],
 ) -> str:
     """Create plain SRT cues with punctuation-aware proportional timing estimates."""
-    max_chars = int(subtitle_config.get("max_chars_per_line", 16))
-    if not 6 <= max_chars <= 40:
+    configured_max_chars = int(subtitle_config.get("max_chars_per_line", 12))
+    if not 6 <= configured_max_chars <= 40:
         raise ProjectError("subtitles.max_chars_per_line 必须在 6 到 40 之间")
+    # Safety cap for 9:16 videos, including projects with older config values.
+    max_chars = min(configured_max_chars, 12)
 
     entries: list[str] = []
     cue_index = 1

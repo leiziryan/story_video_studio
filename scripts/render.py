@@ -150,7 +150,8 @@ def escape_filter_quoted(value: str) -> str:
 
 def subtitle_filter(subtitle_path: Path, config: dict[str, Any]) -> str:
     font_name = str(config.get("font_name", "PingFang SC")).replace(",", " ")
-    font_size = int(config.get("font_size", 36))
+    requested_font_size = int(config.get("font_size", 36))
+    font_size = min(requested_font_size, 40)
     outline = valid_number(config.get("outline", 3), "subtitles.outline", 0, 10)
     shadow = valid_number(config.get("shadow", 0.8), "subtitles.shadow", 0, 10)
     margin_v = int(config.get("margin_v", 24))
