@@ -153,8 +153,9 @@ def subtitle_filter(subtitle_path: Path, config: dict[str, Any]) -> str:
     requested_font_size = int(config.get("font_size", 36))
     if requested_font_size < 12 or requested_font_size > 160:
         raise ProjectError("subtitles.font_size 必须在 12 到 160 之间")
-    # Protect all projects from stale V4/V5 project configs with oversized text.
-    font_size = min(requested_font_size, 36)
+    # Respect the project's font_size setting. The PlayResX/PlayResY
+    # values below keep this size in the output video's coordinate system.
+    font_size = requested_font_size
     outline = valid_number(config.get("outline", 2), "subtitles.outline", 0, 10)
     shadow = valid_number(config.get("shadow", 0.5), "subtitles.shadow", 0, 10)
     requested_margin_v = int(config.get("margin_v", 100))

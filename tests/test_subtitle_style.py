@@ -40,17 +40,26 @@ class SubtitleStyleTests(unittest.TestCase):
         self.assertIn("PlayResX=720", result)
         self.assertIn("PlayResY=1280", result)
 
-    def test_legacy_font_alignment_and_margin_cannot_break_layout(self):
+    def test_configured_font_size_80_is_passed_through(self):
+        result = subtitle_filter(
+            Path("build/subtitles.srt"),
+            {"font_size": 80},
+        )
+        self.assertIn("FontSize=80", result)
+        self.assertIn("Alignment=2", result)
+        self.assertIn("PlayResX=1080", result)
+        self.assertIn("PlayResY=1920", result)
+
+    def test_font_size_64_is_passed_through_while_layout_stays_protected(self):
         result = subtitle_filter(
             Path("build/subtitles.srt"),
             {"font_size": 64, "alignment": 5, "margin_v": 900},
         )
-        self.assertIn("FontSize=36", result)
+        self.assertIn("FontSize=64", result)
         self.assertIn("Alignment=2", result)
         self.assertIn("MarginV=180", result)
         self.assertIn("PlayResX=1080", result)
         self.assertIn("PlayResY=1920", result)
-        self.assertNotIn("FontSize=64", result)
         self.assertNotIn("Alignment=5", result)
         self.assertNotIn("MarginV=900", result)
 
