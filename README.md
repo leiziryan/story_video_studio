@@ -325,7 +325,7 @@ python scripts/generate_tts.py projects/demo --all --dry-run
 
 alignment=2 表示底部居中。字幕烧录仍由 FFmpeg 的 subtitles（libass）滤镜完成，但项目不再生成带 Karaoke 标签的 ASS 文件。
 
-## 8. 完整执行命令
+## 7. 完整执行命令
 
 ```bash
 # 1. 从 story.json 生成分镜旁白 TXT
