@@ -151,17 +151,21 @@ def escape_filter_quoted(value: str) -> str:
 def subtitle_filter(subtitle_path: Path, config: dict[str, Any]) -> str:
     font_name = str(config.get("font_name", "PingFang SC")).replace(",", " ")
     requested_font_size = int(config.get("font_size", 36))
-    font_size = min(requested_font_size, 40)
-    outline = valid_number(config.get("outline", 3), "subtitles.outline", 0, 10)
-    shadow = valid_number(config.get("shadow", 0.8), "subtitles.shadow", 0, 10)
-    margin_v = int(config.get("margin_v", 24))
-    margin_l = int(config.get("margin_l", 45))
-    margin_r = int(config.get("margin_r", 45))
-    alignment = int(config.get("alignment", 2))
-    if font_size < 12 or font_size > 120:
-        raise ProjectError("subtitles.font_size 必须在 12 到 120 之间")
-    if alignment not in (1, 2, 3, 4, 5, 6, 7, 8, 9):
-        raise ProjectError("subtitles.alignment 必须是 1 到 9")
+    if requested_font_size < 12 or requested_font_size > 160:
+        raise ProjectError("subtitles.font_size 必须在 12 到 160 之间")
+    # Protect all projects from stale V4/V5 project configs with oversized text.
+    font_size = min(requested_font_size, 36)
+    outline = valid_number(config.get("outline", 2), "subtitles.outline", 0, 10)
+    shadow = valid_number(config.get("shadow", 0.5), "subtitles.shadow", 0, 10)
+    requested_margin_v = int(config.get("margin_v", 100))
+    # MarginV is a distance from the anchored edge, so a large legacy value
+    # can move a bottom-aligned cue into the middle of the picture.
+    margin_v = min(max(requested_margin_v, 40), 180)
+    margin_l = max(30, int(config.get("margin_l", 45)))
+    margin_r = max(30, int(config.get("margin_r", 45)))
+    # This project renders story subtitles at bottom-center, regardless of
+    # stale per-project alignment settings.
+    alignment = 2
     primary = str(config.get("primary_colour", "&H00FFFFFF"))
     outline_colour = str(config.get("outline_colour", "&H99000000"))
     style = (

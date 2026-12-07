@@ -34,10 +34,17 @@ class SubtitleStyleTests(unittest.TestCase):
         self.assertIn("Outline=2", result)
         self.assertIn("MarginV=100", result)
 
-    def test_oversized_legacy_config_is_capped(self):
-        result = subtitle_filter(Path("build/subtitles.srt"), {"font_size": 64})
-        self.assertIn("FontSize=40", result)
+    def test_legacy_font_alignment_and_margin_cannot_break_layout(self):
+        result = subtitle_filter(
+            Path("build/subtitles.srt"),
+            {"font_size": 64, "alignment": 5, "margin_v": 900},
+        )
+        self.assertIn("FontSize=36", result)
+        self.assertIn("Alignment=2", result)
+        self.assertIn("MarginV=180", result)
         self.assertNotIn("FontSize=64", result)
+        self.assertNotIn("Alignment=5", result)
+        self.assertNotIn("MarginV=900", result)
 
 
 if __name__ == "__main__":
