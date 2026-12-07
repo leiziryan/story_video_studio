@@ -86,5 +86,28 @@
       "voice_id": null,
       "model_options_key": "cosyvoice3"
     }
+  },
+  "video_generation": {
+    "enabled": true,
+    "model": "wan2.6-i2v-flash",
+    "region": "cn-beijing",
+    "workspace_id_env": "DASHSCOPE_WORKSPACE_ID",
+    "api_key_env": "DASHSCOPE_API_KEY",
+    "base_url": "",
+    "resolution": "720P",
+    "audio": false,
+    "prompt_extend": false,
+    "watermark": false,
+    "default_duration_sec": 5,
+    "poll_interval_sec": 10,
+    "timeout_sec": 1800,
+    "request_timeout_sec": 60,
+    "download_timeout_sec": 180,
+    "max_project_cost_rmb": 20,
+    "estimated_cost_per_second_rmb": null,
+    "max_video_shots": 3,
+    "max_video_ratio": 0.3,
+    "fallback_to_image": false,
+    "state_file": "build/wan_video_jobs.json"
   }
 }

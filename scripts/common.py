@@ -88,3 +88,9 @@ def get_project_files(project_dir: Path) -> tuple[dict[str, Any], dict[str, Any]
     story = load_json(story_path)
     config = load_json(config_path)
     return story, config
+
+
+def find_video(project_dir: Path, shot_id: str) -> Path | None:
+    video_dir = project_dir / "assets" / "videos"
+    candidate = video_dir / f"{shot_id}.mp4"
+    return candidate if candidate.is_file() else None
