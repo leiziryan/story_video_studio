@@ -163,6 +163,35 @@ def build_video_parameters(
     return params
 
 
+
+
+def build_wan_request_payload(
+    shot: dict[str, Any],
+    image_uri: str,
+    config: dict[str, Any],
+    resolution: str,
+    default_duration: int,
+) -> dict[str, Any]:
+    prompt = build_prompt(shot)
+    negative_prompt = str(
+        shot.get("video_negative_prompt", config.get("negative_prompt", ""))
+    ).strip()
+    if len(negative_prompt) > 500:
+        raise ProjectError(f"{shot.get('id')} 的 video_negative_prompt 超过 500 字符")
+    input_payload: dict[str, Any] = {
+        "prompt": prompt,
+        "img_url": image_uri,
+    }
+    if negative_prompt:
+        # DashScope defines negative_prompt under input, not parameters.
+        input_payload["negative_prompt"] = negative_prompt
+    return {
+        "model": str(config.get("model", "wan2.6-i2v-flash")),
+        "input": input_payload,
+        "parameters": build_video_parameters(shot, config, resolution, default_duration),
+    }
+
+
 def validate_video_shot_budget(
     shots: list[dict[str, Any]], config: dict[str, Any], story_plan: dict[str, Any]
 ) -> None:
@@ -373,7 +402,12 @@ def main() -> int:
                     actual_keyframe = Path(temp_context.name) / f"{previous_id}_last_frame.jpg"
                     extract_last_frame(previous_video, actual_keyframe, ffmpeg)
                 prompt_text = build_prompt(shot)
-                fingerprint = task_fingerprint(actual_keyframe, prompt_text, params)
+                fingerprint_options = {
+                    "model": str(config.get("model", "wan2.6-i2v-flash")),
+                    "parameters": params,
+                    "negative_prompt": str(shot.get("video_negative_prompt", config.get("negative_prompt", ""))).strip(),
+                }
+                fingerprint = task_fingerprint(actual_keyframe, prompt_text, fingerprint_options)
                 record = state.get(shot_id, {})
                 task_id = None
                 if not args.force and isinstance(record, dict) and record.get("fingerprint") == fingerprint:
@@ -385,14 +419,16 @@ def main() -> int:
                     state.pop(shot_id, None)
                     task_id = None
                 if not task_id:
-                    payload = {
-                        "model": str(config.get("model", "wan2.6-i2v-flash")),
-                        "input": {
-                            "prompt": prompt_text,
-                            "img_url": image_data_uri(actual_keyframe),
-                        },
-                        "parameters": params,
+                    payload = build_wan_request_payload(
+                        shot, image_data_uri(actual_keyframe), config, resolution, default_duration
+                    )
+                    prompt_text = payload["input"]["prompt"]
+                    fingerprint_options = {
+                        "model": payload["model"],
+                        "parameters": payload["parameters"],
+                        "negative_prompt": payload["input"].get("negative_prompt", ""),
                     }
+                    fingerprint = task_fingerprint(actual_keyframe, prompt_text, fingerprint_options)
                     created = client.create_task(payload)
                     output = created["output"]
                     task_id = str(output["task_id"])
