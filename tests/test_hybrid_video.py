@@ -70,21 +70,35 @@ class HybridVideoTests(unittest.TestCase):
         with self.assertRaises(ProjectError):
             validate_video_shot_budget(shots, {}, {"max_video_shots": 4, "max_video_ratio": 0.3})
 
-    def test_prompt_contains_previous_shot_end_state(self):
+    def test_prompt_does_not_serialize_large_continuity_states(self):
         shot = {
             "id": "shot_002",
             "video_prompt": "哥哥转身扶住弟弟",
             "continuity": {
-                "end_state": {
+                "start_state": {
                     "characters": [{"character_id": "brother", "screen_position": "left"}],
-                    "props": ["背包仍在右肩"],
-                }
+                    "props": ["开场状态描述" * 200],
+                },
+                "end_state": {
+                    "characters": [{"character_id": "brother", "screen_position": "center"}],
+                    "props": ["结束状态描述" * 200],
+                },
             },
         }
         prompt = build_prompt(shot)
         self.assertIn("哥哥转身扶住弟弟", prompt)
-        self.assertIn("screen_position", prompt)
+        self.assertNotIn("screen_position", prompt)
         self.assertIn("不生成字幕", prompt)
+        self.assertLessEqual(len(prompt), 1500)
+
+    def test_prompt_rejects_final_prompt_over_1500_characters(self):
+        shot = {
+            "id": "shot_003",
+            "video_prompt": "动作描述" * 400,
+            "continuity": {},
+        }
+        with self.assertRaisesRegex(ProjectError, "超过 1500 字符上限"):
+            build_prompt(shot)
 
     def test_transparent_png_is_flattened_before_wan_upload(self):
         with tempfile.TemporaryDirectory() as temp_dir:
