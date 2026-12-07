@@ -118,7 +118,7 @@ def _merge_too_short_segments(
 
     for text, pause in segments:
         pending_text = f"{pending_text} {text}".strip() if pending_text else text
-        pending_pause = pause
+        pending_pause += pause
         estimated = duration * segment_weight(pending_text, pending_pause) / max(total_weight, 1.0)
         if estimated >= MIN_SEGMENT_SECONDS or len(pending_text) >= max_segment_chars:
             merged.append((pending_text, pending_pause))
@@ -128,7 +128,7 @@ def _merge_too_short_segments(
     if pending_text:
         if merged and len(merged[-1][0]) + 1 + len(pending_text) <= max_segment_chars:
             previous_text, previous_pause = merged[-1]
-            merged[-1] = (f"{previous_text} {pending_text}".strip(), pending_pause + pending_pause)
+            merged[-1] = (f"{previous_text} {pending_text}".strip(), previous_pause + pending_pause)
         else:
             merged.append((pending_text, pending_pause))
     return merged

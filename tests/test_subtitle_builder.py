@@ -41,8 +41,11 @@ class SemanticSubtitleTests(unittest.TestCase):
         self.assertIn("00:00:11,000", blocks[-1])
         self.assertNotIn("{\\kf", srt)
         self.assertNotIn("\\N", srt)
-        for char in srt:
-            self.assertFalse(unicodedata.category(char).startswith("P"), repr(char))
+        # Validate displayed cue text only; SRT timestamps necessarily contain punctuation.
+        for block in blocks:
+            cue_text = block.split("\\n", 2)[2]
+            for char in cue_text:
+                self.assertFalse(unicodedata.category(char).startswith("P"), repr(char))
 
         intervals = []
         for block in blocks:
@@ -60,7 +63,7 @@ class SemanticSubtitleTests(unittest.TestCase):
         joined = "".join(segments)
         self.assertEqual(joined, "他说出发现在")
 
-    def test_long_segment_is_split_without_losing_text_or_punctuation(self):
+    def test_long_segment_is_split_without_losing_text(self):
         text = "小老鼠沿着弯弯曲曲的山路一直向前走没有停下来"
         segments = split_semantic_segments(text, 6)
         self.assertTrue(all(len(segment) <= 12 for segment in segments))
