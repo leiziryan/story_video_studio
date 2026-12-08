@@ -401,7 +401,13 @@ def generate_with_serve(
         )
 
     voice_description = str(shot_cfg.get("voice_description", tts_cfg.get("voice_description", ""))).strip()
-    if voice_description:
+    is_cosyvoice3_reference_mode = model.lower().startswith("cosyvoice3") and bool(reference_text)
+    if voice_description and is_cosyvoice3_reference_mode:
+        print(
+            f"[INFO] {shot_id}: CosyVoice3 使用参考音色克隆模式，"
+            "忽略 voice_description；referenceText 与 voiceDescription 不能同时使用。"
+        )
+    elif voice_description:
         description_field = next((candidate for candidate in ("voiceDescription", "voice_description", "instruction") if candidate in props), None)
         if description_field:
             payload[description_field] = voice_description
