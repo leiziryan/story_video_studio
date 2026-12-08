@@ -1,0 +1,156 @@
+"""Normalize modern voice-event stories and legacy per-shot narration.
+
+The story schema deliberately contains speaker identities and dialogue text only.
+Local TTS assets and model settings live in render_config.json.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from common import ProjectError
+
+ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+VOICE_TYPES = {"narrator", "character"}
+EVENT_TYPES = {"narration", "dialogue"}
+
+
+def get_voice_cast(story: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    raw_cast = story.get("voice_cast", [])
+    if raw_cast is None:
+        raw_cast = []
+    if not isinstance(raw_cast, list):
+        raise ProjectError("voice_cast 必须是数组")
+
+    cast: dict[str, dict[str, Any]] = {}
+    for index, item in enumerate(raw_cast, start=1):
+        if not isinstance(item, dict):
+            raise ProjectError(f"voice_cast[{index - 1}] 必须是对象")
+        speaker_id = str(item.get("id", "")).strip()
+        if not ID_RE.fullmatch(speaker_id):
+            raise ProjectError(f"voice_cast[{index - 1}].id 不合法：{speaker_id!r}")
+        if speaker_id in cast:
+            raise ProjectError(f"voice_cast ID 重复：{speaker_id}")
+        speaker_type = str(item.get("type", "")).strip().lower()
+        if speaker_type not in VOICE_TYPES:
+            raise ProjectError(f"voice_cast.{speaker_id}.type 只能是 narrator 或 character")
+        if not str(item.get("name", "")).strip():
+            raise ProjectError(f"voice_cast.{speaker_id} 缺少 name")
+        if speaker_type == "character" and not str(item.get("character_id", "")).strip():
+            raise ProjectError(f"角色声音 {speaker_id} 必须提供 character_id")
+        cast[speaker_id] = dict(item)
+
+    # Legacy stories have no voice_cast. They are treated as one narrator.
+    if not cast:
+        cast["voice_narrator"] = {
+            "id": "voice_narrator",
+            "type": "narrator",
+            "name": "旁白",
+            "voice_description": "",
+        }
+    return cast
+
+
+def flatten_voice_events(
+    story: dict[str, Any],
+    selected_shot_ids: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Return validated events in shot/event order; adapt legacy narration."""
+    shots = story.get("shots")
+    if not isinstance(shots, list) or not shots:
+        raise ProjectError("story.json 中 shots 必须是非空数组")
+
+    cast = get_voice_cast(story)
+    characters = {
+        str(item.get("id", "")): item
+        for item in story.get("characters", [])
+        if isinstance(item, dict) and item.get("id")
+    }
+    seen_shots: set[str] = set()
+    seen_events: set[str] = set()
+    flattened: list[dict[str, Any]] = []
+
+    for shot_index, shot in enumerate(shots, start=1):
+        if not isinstance(shot, dict):
+            raise ProjectError(f"shots[{shot_index - 1}] 必须是对象")
+        shot_id = str(shot.get("id", "")).strip()
+        if not ID_RE.fullmatch(shot_id):
+            raise ProjectError(f"第 {shot_index} 个分镜 ID 不合法：{shot_id!r}")
+        if shot_id in seen_shots:
+            raise ProjectError(f"分镜 ID 重复：{shot_id}")
+        seen_shots.add(shot_id)
+        if selected_shot_ids is not None and shot_id not in selected_shot_ids:
+            continue
+
+        raw_events = shot.get("voice_events")
+        if raw_events is None:
+            narration = str(shot.get("narration", "")).strip()
+            if not narration:
+                raise ProjectError(f"分镜 {shot_id} 缺少 voice_events 或旧版 narration")
+            narrator_ids = [key for key, value in cast.items() if value.get("type") == "narrator"]
+            if not narrator_ids:
+                raise ProjectError("旧版 narration 需要 voice_cast 中至少一个 narrator")
+            raw_events = [{
+                "id": f"{shot_id}_narration",
+                "type": "narration",
+                "speaker_id": narrator_ids[0],
+                "text": narration,
+                "emotion": "自然",
+                "delivery": "",
+                "pause_after_sec": 0,
+            }]
+        if not isinstance(raw_events, list):
+            raise ProjectError(f"分镜 {shot_id}.voice_events 必须是数组")
+
+        for event_index, raw_event in enumerate(raw_events, start=1):
+            if not isinstance(raw_event, dict):
+                raise ProjectError(f"分镜 {shot_id} 的 voice_events[{event_index - 1}] 必须是对象")
+            event_id = str(raw_event.get("id", "")).strip()
+            if not ID_RE.fullmatch(event_id):
+                raise ProjectError(f"分镜 {shot_id} 的语音事件 ID 不合法：{event_id!r}")
+            if event_id in seen_events:
+                raise ProjectError(f"语音事件 ID 重复：{event_id}")
+            seen_events.add(event_id)
+
+            event_type = str(raw_event.get("type", "")).strip().lower()
+            if event_type not in EVENT_TYPES:
+                raise ProjectError(f"语音事件 {event_id}.type 只能是 narration 或 dialogue")
+            speaker_id = str(raw_event.get("speaker_id", "")).strip()
+            if speaker_id not in cast:
+                raise ProjectError(f"语音事件 {event_id} 引用了未知 speaker_id：{speaker_id}")
+            speaker = cast[speaker_id]
+            expected_type = "narrator" if event_type == "narration" else "character"
+            if speaker.get("type") != expected_type:
+                raise ProjectError(
+                    f"语音事件 {event_id} 的 type={event_type} 与声音角色 {speaker_id} 类型不匹配"
+                )
+            if event_type == "dialogue":
+                character_id = str(speaker.get("character_id", "")).strip()
+                if character_id not in characters:
+                    raise ProjectError(
+                        f"语音事件 {event_id} 的声音角色 {speaker_id} 关联了不存在的 character_id：{character_id}"
+                    )
+            text = str(raw_event.get("text", "")).strip()
+            if not text:
+                raise ProjectError(f"语音事件 {event_id} 的 text 不能为空")
+            try:
+                pause = float(raw_event.get("pause_after_sec", 0))
+            except (TypeError, ValueError) as exc:
+                raise ProjectError(f"语音事件 {event_id}.pause_after_sec 必须是数字") from exc
+            if not 0 <= pause <= 3:
+                raise ProjectError(f"语音事件 {event_id}.pause_after_sec 必须在 0 到 3 秒之间")
+
+            flattened.append({
+                **raw_event,
+                "id": event_id,
+                "type": event_type,
+                "speaker_id": speaker_id,
+                "speaker_name": str(speaker.get("name", speaker_id)),
+                "text": text,
+                "pause_after_sec": pause,
+                "shot_id": shot_id,
+                "shot_title": str(shot.get("title", "")),
+                "shot_no": int(shot.get("shot_no", shot_index)),
+                "sequence_in_shot": event_index,
+            })
+    return flattened
