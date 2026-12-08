@@ -100,12 +100,16 @@ story_video_mvp/
     ├── assets/
     │   ├── videos/              # Wan 2.6 无声视频分镜
     │   ├── images/              # shot_001.png ...
-    │   ├── voice/               # shot_001.wav ...
-    │   ├── reference/           # shy_girl.wav（TTS 参考音频）
+    │   ├── voice_events/        # 每条旁白/对白事件原始 WAV
+    │   ├── voice/               # 每个分镜组装后的 shot_001.wav ...
+    │   ├── reference/           # narrator.wav / brother.wav / younger.wav
     │   ├── music/
     │   └── sfx/
     └── build/
-        ├── tts_text/            # 每个分镜 TXT
+        ├── tts_text/            # 每条语音事件 TXT
+        ├── tts_manifest.csv     # 事件、说话人和文件映射
+        ├── voice_timeline.json  # 事件级真实音频起止时间
+        ├── tts_event_state.json # 事件输入指纹和缓存状态
         ├── subtitles.srt        # 无标点语义片段普通字幕
         ├── wan_video_jobs.json   # Wan 任务 ID / 参数指纹 / 状态
         ├── logs/                # 每次 YoVoice 调用 stdout/stderr
@@ -471,7 +475,7 @@ python -m py_compile scripts/*.py tests/*.py
 python -m unittest discover -s tests -v
 ```
 
-测试包括 OpenCV 运镜轨迹、无标点语义字幕时间轴、Wan 静音参数与预算保护、透明首帧图片转换、上一镜尾帧接续约束、混合渲染的尾帧定格补齐，以及模拟 YoVoice CLI / HTTP API 的 TTS 生成和任务恢复逻辑。
+测试包括 OpenCV 运镜轨迹、无标点语义字幕时间轴、Wan 静音参数与预算保护、透明首帧图片转换、上一镜尾帧接续约束、混合渲染的尾帧定格补齐、多说话人 schema 校验、CLI 角色音色映射、CLI 事件到分镜音频端到端模拟，以及 serve 多音色切换、任务恢复和分镜组装。
 
 自动化测试使用模拟 CLI / HTTP 服务，不等同于真实模型推理。真实 TTS 和音色一致性仍需在安装了 YoVoice / CosyVoice3 的 Mac 上验证。
 
