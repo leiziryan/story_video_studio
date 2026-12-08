@@ -180,7 +180,7 @@ def build_srt(
                 if not source_text or event_duration <= 0:
                     continue
                 if bool(subtitle_config.get("show_speaker_name", False)) and event.get("type") == "dialogue":
-                    source_text = f"{event.get('speaker_name', '')}： {source_text}".strip()
+                    source_text = f"{event.get('speaker_name', '')} {source_text}".strip()
                 segments = _extract_semantic_segments(source_text, max_chars)
                 segments = _merge_too_short_segments(segments, event_duration, max_chars * 2)
                 if not segments:
