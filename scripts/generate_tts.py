@@ -254,7 +254,9 @@ def main() -> int:
                         str(event.get("delivery", "")).strip(),
                     ) if part
                 )
-                profile_description = str(event.get("voice_description", "")).strip()
+                profile_description = str(
+                    event.get("voice_description") or event_cfg.get("voice_description") or ""
+                ).strip()
                 if dynamic_delivery or profile_description:
                     event_cfg["voice_description"] = "；".join(
                         part for part in (profile_description, dynamic_delivery) if part
