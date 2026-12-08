@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -71,8 +72,9 @@ def resolve_event_tts_config(
             if not isinstance(override, dict):
                 raise ProjectError("TTS serve 覆盖配置必须是 JSON 对象")
             serve_cfg.update(override)
-    if voice_cfg.get("voice_id") is not None:
-        serve_cfg["voice_id"] = voice_cfg["voice_id"]
+    for config in (shot_cfg, voice_cfg, event_cfg):
+        if config.get("voice_id") is not None:
+            serve_cfg["voice_id"] = config["voice_id"]
     serve_cfg["reference_voice_name"] = f"{speaker_id}"
     merged["serve"] = serve_cfg
     return merged, serve_cfg
@@ -113,6 +115,63 @@ def build_command(
     command.extend(["--output", str(temp_wav.resolve())])
     command.extend(build_common_data_args(cfg.get("data_dir")))
     return command
+
+
+def event_fingerprint(
+    event: dict[str, Any],
+    backend: str,
+    cfg: dict[str, Any],
+    serve_cfg: dict[str, Any],
+    project_dir: Path,
+) -> str:
+    """Fingerprint every input that can change the generated event audio."""
+    reference = resolve_project_path(project_dir, cfg.get("reference"), required=False)
+    reference_digest = None
+    reference_path = str(reference) if reference else str(cfg.get("reference") or "")
+    if reference and reference.is_file():
+        digest = hashlib.sha256()
+        with reference.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        reference_digest = digest.hexdigest()
+    payload = {
+        "event_id": event["id"],
+        "speaker_id": event["speaker_id"],
+        "text": event["text"],
+        "backend": backend,
+        "model": cfg.get("model"),
+        "reference_path": reference_path,
+        "reference_sha256": reference_digest,
+        "reference_text": cfg.get("reference_text"),
+        "voice": cfg.get("voice"),
+        "voice_description": cfg.get("voice_description"),
+        "language": cfg.get("language"),
+        "options": cfg.get("options", {}),
+        "extra_args": cfg.get("extra_args", []),
+        "data_dir": cfg.get("data_dir"),
+        "serve_voice_id": serve_cfg.get("voice_id"),
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def load_event_state(path: Path) -> dict[str, str]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+    events = payload.get("events", {}) if isinstance(payload, dict) else {}
+    return events if isinstance(events, dict) else {}
+
+
+def save_event_state(path: Path, events: dict[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(path.suffix + ".tmp")
+    temp.write_text(
+        json.dumps({"schema_version": "1.0", "events": events}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temp, path)
 
 
 def valid_wav(path: Path) -> bool:
@@ -168,6 +227,8 @@ def main() -> int:
         retries = int(tts_cfg.get("retries", 0))
         success = skipped = failed = 0
         event_paths: dict[str, Path] = {}
+        event_state_path = project_dir / "build" / "tts_event_state.json"
+        event_fingerprints = load_event_state(event_state_path)
 
         for event in selected_events:
             event_id = str(event["id"])
@@ -177,24 +238,32 @@ def main() -> int:
                 text_path.write_text(str(event["text"]).strip() + "\n", encoding="utf-8")
             final_wav = event_dir / f"{event_id}.wav"
             event_paths[event_id] = final_wav
-            if valid_wav(final_wav) and not args.force:
-                print(f"[SKIP] {event_id} ({event['speaker_name']}): WAV 已存在")
-                skipped += 1
-                continue
-            if final_wav.exists() and not valid_wav(final_wav) and not args.force:
-                print(f"[FAIL] {event_id}: 已有 WAV 无效，确认后使用 --force", file=sys.stderr)
-                failed += 1
-                if args.fail_fast:
-                    break
-                continue
-
             try:
                 event_cfg, serve_cfg = resolve_event_tts_config(tts_cfg, event)
                 event_cfg["_speaker_id"] = event["speaker_id"]
-                dynamic_delivery = "，".join(part for part in (str(event.get("emotion", "")).strip(), str(event.get("delivery", "")).strip()) if part)
+                dynamic_delivery = "，".join(
+                    part for part in (
+                        str(event.get("emotion", "")).strip(),
+                        str(event.get("delivery", "")).strip(),
+                    ) if part
+                )
                 profile_description = str(event.get("voice_description", "")).strip()
                 if dynamic_delivery or profile_description:
-                    event_cfg["voice_description"] = "；".join(part for part in (profile_description, dynamic_delivery) if part)
+                    event_cfg["voice_description"] = "；".join(
+                        part for part in (profile_description, dynamic_delivery) if part
+                    )
+                fingerprint = event_fingerprint(event, backend, event_cfg, serve_cfg, project_dir)
+                cached_fingerprint = event_fingerprints.get(event_id)
+                if valid_wav(final_wav) and not args.force and cached_fingerprint == fingerprint:
+                    print(f"[SKIP] {event_id} ({event['speaker_name']}): 文本和音色参数未变化")
+                    skipped += 1
+                    continue
+                if final_wav.exists() and not valid_wav(final_wav) and not args.force:
+                    print(f"[FAIL] {event_id}: 已有 WAV 无效，确认后使用 --force", file=sys.stderr)
+                    failed += 1
+                    if args.fail_fast:
+                        break
+                    continue
                 if args.dry_run:
                     if backend == "cli":
                         command = build_command(cli, project_dir, text_path, final_wav, event_cfg)
@@ -229,6 +298,10 @@ def main() -> int:
                     commit_output(temp_wav, final_wav)
                     elapsed = float(result["elapsed_sec"])
                     request_id = ""
+                if not valid_wav(final_wav):
+                    raise ProjectError(f"语音事件生成结果不是有效 WAV：{final_wav}")
+                event_fingerprints[event_id] = fingerprint
+                save_event_state(event_state_path, event_fingerprints)
                 print(f"[OK] {event_id} ({event['speaker_name']}): {final_wav}（{elapsed:.1f}s）")
                 success += 1
             except ProjectError as exc:
