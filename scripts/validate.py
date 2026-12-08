@@ -20,6 +20,7 @@ from common import (
     probe_duration, require_tool,
 )
 from voice_events import flatten_voice_events
+from generate_tts import resolve_event_tts_config
 
 TRANSITIONS = {
     "fade", "fadeblack", "fadewhite", "dissolve",
@@ -64,41 +65,35 @@ def main() -> int:
         tts_backend = str(tts_config.get("backend", "cli")).strip().lower()
         if tts_backend not in {"cli", "serve"}:
             raise ProjectError("tts.backend 仅支持 cli 或 serve")
-        tts_model = str(tts_config.get("model", "")).strip()
-        voice_profiles = tts_config.get("voices", {})
-        if not isinstance(voice_profiles, dict):
-            raise ProjectError("tts.voices 必须是按 speaker_id 索引的对象")
-        serve_defaults = tts_config.get("serve", {})
-        if not isinstance(serve_defaults, dict):
-            raise ProjectError("tts.serve 必须是 JSON 对象")
-        global_voice_id = serve_defaults.get("voice_id")
         event_output_dir = project_dir / str(tts_config.get("event_output_dir", "assets/voice_events"))
-        used_speakers = {str(event["speaker_id"]) for event in events}
-        for speaker_id in used_speakers:
-            profile = voice_profiles.get(speaker_id, {})
-            if not isinstance(profile, dict):
-                raise ProjectError(f"tts.voices.{speaker_id} 必须是 JSON 对象")
-            profile_serve = profile.get("serve", {})
-            if not isinstance(profile_serve, dict):
-                raise ProjectError(f"tts.voices.{speaker_id}.serve 必须是 JSON 对象")
-            reference_value = profile.get("reference", tts_config.get("reference"))
-            voice_id = profile.get("voice_id") or profile_serve.get("voice_id") or global_voice_id
-            if tts_model.startswith("cosyvoice3"):
-                usable_reference_or_id = bool(voice_id) if tts_backend == "serve" else False
+
+        for event in events:
+            event_tts, event_serve = resolve_event_tts_config(tts_config, event)
+            event_model = str(event_tts.get("model", "")).strip()
+            if not event_model:
+                raise ProjectError(f"tts.model 未配置（语音事件 {event['id']}）")
+            reference_value = event_tts.get("reference")
+            voice_id = event_serve.get("voice_id")
+            if event_model.startswith("cosyvoice3"):
                 if tts_backend == "serve":
-                    usable_reference_or_id = usable_reference_or_id or bool(reference_value)
+                    usable_reference = bool(reference_value) or bool(voice_id)
                 else:
-                    usable_reference_or_id = bool(reference_value)
-                if not usable_reference_or_id:
+                    usable_reference = bool(reference_value)
+                if not usable_reference:
                     missing.append(
-                        f"声音角色 {speaker_id} 缺少 CosyVoice3 参考音频；serve 可改用已存在的 voice_id"
+                        f"语音事件 {event['id']}（{event['speaker_id']}）缺少 CosyVoice3 参考音频；"
+                        "serve 可改用已登记的 voice_id"
                     )
+
             if reference_value and (tts_backend == "cli" or not voice_id):
                 reference_path = Path(str(reference_value)).expanduser()
                 if not reference_path.is_absolute():
                     reference_path = project_dir / reference_path
                 if not reference_path.is_file():
-                    missing.append(f"声音角色 {speaker_id} 的参考音频不存在：{reference_path}")
+                    missing.append(
+                        f"语音事件 {event['id']} 的参考音频不存在：{reference_path}"
+                    )
+
         shot_definitions = {
             str(shot.get("id", "")): shot
             for shot in shots if isinstance(shot, dict)
