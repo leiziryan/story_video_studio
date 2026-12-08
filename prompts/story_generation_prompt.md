@@ -372,15 +372,17 @@
 }
 ```
 
+## 九、字段规则与输出前自检
 
-新增声音事件自检：
+### 声音事件自检
 - 顶层必须有非空 `voice_cast`，声音角色 ID 不重复；至少有一个 narrator。
 - 每个 shot 必须有 `voice_events` 数组；允许为空，表示该镜头没有旁白或对白，由估计时长决定静默画面时长。
 - 每个 voice_event 的 ID 在全片唯一，speaker_id 必须引用已定义的 voice_cast ID。
 - narration 事件只能引用 narrator；dialogue 事件只能引用 character，并且角色必须在 characters 中存在。
 - text 必须是实际朗读文本；pause_after_sec 必须在 0-3 秒内；不得输出虚构时长或绝对时间戳。
 - 新格式不再输出 shot.narration；不要同时把相同内容复制到 narration 和 voice_events，避免重复配音。
-## 九、字段规则与输出前自检
+
+### 视觉与全局字段自检
 
 1. `visual_mode` 只能是 `"video"` 或 `"image"`。静态分镜必须是 `"image"`，视频分镜必须是 `"video"`。
 2. 每个分镜都必须有 `image_prompt`，每个视频分镜还必须有非空 `video_prompt`、`video_negative_prompt` 和 2-15 的整数 `video_duration_sec`。
