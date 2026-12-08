@@ -136,6 +136,7 @@ class MultiSpeakerCliPipelineTests(unittest.TestCase):
 
             commands = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(len(commands), 3)
+            self.assertTrue(all("--voice-description" not in command for command in commands))
             expected = {
                 "voice_narrator": ("narrator.wav", "旁白参考录音"),
                 "voice_brother": ("brother.wav", "哥哥参考录音"),
