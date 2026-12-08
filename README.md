@@ -379,10 +379,10 @@ python scripts/generate_video.py projects/demo --shot shot_003 --force
 ## 8. 完整执行命令
 
 ```bash
-# 1. 从 story.json 生成分镜旁白 TXT
+# 1. 从 story.json 导出每条旁白/对白事件 TXT 与 Manifest
 python scripts/prepare_tts.py projects/demo
 
-# 2. 使用 render_config.json 中的 tts.backend 生成所有分镜 WAV
+# 2. 使用 render_config.json 中的 tts.backend 生成事件 WAV 并组装分镜语音轨道
 python scripts/generate_tts.py projects/demo --all
 
 # 3. 为已标记为 video 的关键分镜生成 Wan 2.6 无声视频（先准备每镜首帧图片）
@@ -392,7 +392,7 @@ python scripts/generate_video.py projects/demo --all
 # 4. 检查图片、Wan 视频、WAV 和 FFmpeg 滤镜
 python scripts/validate.py projects/demo
 
-# 5. 按语义片段生成无标点 SRT（render.py 也会自动生成）
+# 5. 按事件级时间轴生成无标点 SRT（render.py 也会自动生成）
 python scripts/subtitle_builder.py projects/demo
 
 # 6. 混合静态图运镜、Wan 视频、转场/字幕/音频
@@ -402,7 +402,7 @@ python scripts/render.py projects/demo
 单镜返工时只需重做对应阶段：
 
 ```bash
-# 修改 shot_002 文本后重新生成该镜配音
+# 修改 shot_002 中的某句对白/旁白后重新导出并生成该镜全部事件
 python scripts/prepare_tts.py projects/demo
 python scripts/generate_tts.py projects/demo --shot shot_002 --force
 
@@ -412,15 +412,15 @@ python scripts/render.py projects/demo
 
 ## 9. TTS 耗时与批量处理策略
 
-YoVoice CLI 模式下，重复执行 `generate` 命令可能反复加载模型。因此 CLI 后端的 `--all` 是顺序批处理器，不是单次加载模型后在同一个进程中连续生成全部 WAV。
+YoVoice CLI 模式下，每条语音事件通过 CLI 单独提交，重复执行 `generate` 可能反复加载模型。因此 CLI 后端的 `--all` 是顺序批处理器，逐事件生成原始 WAV，再按分镜组装，不是单次加载模型后生成全部事件。
 
-serve 后端通过常驻 HTTP 服务复用已初始化的推理引擎，理论上可以避免每个 shot 都重新启动 CLI 和加载模型；但实际总耗时还包含 HTTP 提交、轮询、下载和首次参考音色上传开销。短分镜不保证 serve 一定比 CLI 快，必须使用相同文本、参考音频、参考文本、模型和参数实测。
+serve 后端通过一个常驻 HTTP 服务复用已初始化的推理引擎；同一个服务可以按 voiceId 切换不同说话人的参考音色。上传音色与语音事件生成按序执行，服务繁忙时客户端等待重试。总耗时还包括 HTTP 提交、轮询、下载和首次参考音色上传开销。短分镜不保证 serve 一定比 CLI 快，必须使用相同文本、参考音频、参考文本、模型和参数实测。
 
 推荐使用方式：
 
 - 初次全量生成：`python scripts/generate_tts.py projects/demo --all`。
-- 日常局部修改：`python scripts/generate_tts.py projects/demo --shot shot_00x --force`。
-- 批量补齐缺失素材：再次执行 `--all`，已有 WAV 自动跳过。
+- 日常局部修改：`python scripts/generate_tts.py projects/demo --shot shot_00x`；文本、参考音色或 TTS 参数变化时，事件指纹会触发重新生成。
+- 批量补齐缺失素材：再次执行 `--all`，仅当事件 WAV 有效且生成指纹未变化时才跳过。
 - 确认要重做时才加 `--force`。
 - 需要连续生成较多分镜、希望复用常驻模型时，选择 `tts.backend: "serve"`；只生成少量音频或希望沿用 CLI 时，选择 `tts.backend: "cli"`。
 
@@ -482,15 +482,15 @@ V6 支持两种 TTS 后端，统一由 `generate_tts.py` 调用：
 - `tts.backend: "cli"`：沿用逐条 `yovoice generate`。
 - `tts.backend: "serve"`：通过 YoVoice 官方 HTTP API 调用常驻推理服务；服务端进程复用已初始化的推理引擎。
 
-YoVoice 在本项目中只负责 TTS；字幕时间采用文本长度与标点停顿估算，不需要 ASR。
+YoVoice 在本项目中只负责 TTS；事件之间的字幕时间使用实测 WAV 时长和事件起点；事件内部的字幕切分时间按文本长度与标点停顿估算，不需要 ASR。
 
 ### 13.1 serve 模式的关键限制
 
 1. `serve` 独占其 `--data-dir`。同一数据目录不能同时被桌面 App、其他 CLI 命令或第二个 serve 进程使用。
-2. HTTP 服务一次只处理一个上传或生成任务，不维护服务端队列；本项目客户端会串行提交每个 shot，并在服务繁忙时重试。
+2. HTTP 服务一次只处理一个上传或生成任务，不维护服务端队列；本项目客户端会串行提交每个 voice event，并在服务繁忙时重试。
 3. 本项目只使用 HTTP API 的 TTS 参考音色上传、任务提交 / 查询和音频下载端点，不调用任何转写端点。
-4. 不需要下载、配置或加载 Qwen3-ASR 模型；YoVoice 只承担旁白 TTS。
-5. 每个任务使用 32 位十六进制 `requestId`。项目将 requestId、参数指纹和任务状态写入 `build/yovoice_serve_state.json`，便于进程中断后恢复查询 / 下载。参数变化或强制重做时使用新的 requestId。
+4. 不需要下载、配置或加载 Qwen3-ASR 模型；YoVoice 同时承担旁白和角色对白 TTS。
+5. 每条语音事件使用 32 位十六进制 `requestId`。项目将 requestId、完整请求指纹和任务状态写入 `build/yovoice_serve_state.json`，便于中断后恢复查询/下载；事件参数变化或强制重做时使用新的 requestId。
 6. 服务默认只监听 `127.0.0.1:8080`。本地单机使用时不要改成 `0.0.0.0`；跨机器访问需妥善配置 Token，非可信网络必须使用 HTTPS。
 
 ### 13.2 启动 YoVoice 服务
@@ -606,26 +606,26 @@ YoVoice v0.9.7 的生成请求在 OpenAPI 中通过 `components.requestBodies.Ge
 CLI 和 serve 完全使用相同命令：
 
 ```bash
-# 单个 shot
+# 单个 shot（生成该镜内全部 voice_events）
 python scripts/generate_tts.py projects/demo --shot shot_001
 
-# 批量 shot（serve 后端严格串行）
+# 批量 voice events（serve 后端严格串行）
 python scripts/generate_tts.py projects/demo --all
 
-# 强制重做单个 shot
+# 强制重做单个 shot 内全部语音事件
 python scripts/generate_tts.py projects/demo --shot shot_001 --force
 ```
 
 客户端策略：
 
-- 已有且有效的 WAV 默认跳过；`--force` 才重做。
+- 已有且有效、且事件指纹未变化的 WAV 默认跳过；文本、参考音色文件、模型或参数变更会触发重新生成，`--force` 则无条件重做。
 - 上传的参考音色按服务地址、参考音频路径和 SHA-256 缓存；所有事件均按 speaker_id 选择 voiceId。
 - 每个 voice event 一个 `requestId`；网络断开或脚本退出后再次执行，会尝试恢复同一事件的任务状态。
 - 服务繁忙（HTTP 409 busy）时按 `busy_retry_interval_sec` 等待，直到 `queue_wait_timeout_sec` 超时。
 - 任务运行期间按 `poll_interval_sec` 轮询；完成后从 `downloadPath` 下载 WAV，校验 RIFF/WAVE，再原子替换目标文件。
 - `--force` 会为新生成任务创建新 requestId；不要用旧 ID 修改参数，因为 API 会把不同参数的同 ID 请求视为冲突。
 
-### 13.6 TTS 生成后直接渲染
+### 13.6 TTS 事件生成和分镜组装后直接渲染
 
 全部 WAV 生成完成后，无需停止 serve，也无需运行 ASR。直接执行：
 
