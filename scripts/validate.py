@@ -19,6 +19,7 @@ from common import (
     ProjectError, find_image, find_video, find_voice, get_project_files,
     probe_duration, require_tool,
 )
+from voice_events import flatten_voice_events
 
 TRANSITIONS = {
     "fade", "fadeblack", "fadewhite", "dissolve",
@@ -52,6 +53,10 @@ def main() -> int:
         missing: list[str] = []
         ready = 0
         video_ready = 0
+        events = flatten_voice_events(story)
+        events_by_shot: dict[str, list[dict[str, object]]] = {}
+        for event in events:
+            events_by_shot.setdefault(str(event["shot_id"]), []).append(event)
         ffprobe = None if args.skip_tools else require_tool("ffprobe")
         video_generation = config.get("video_generation", {})
         if not isinstance(video_generation, dict):
@@ -89,8 +94,8 @@ def main() -> int:
             if shot_id in seen:
                 raise ProjectError(f"分镜 ID 重复：{shot_id}")
             seen.add(shot_id)
-            if not str(shot.get("narration", "")).strip():
-                raise ProjectError(f"分镜 {shot_id} 缺少 narration")
+            if "voice_events" not in shot and not str(shot.get("narration", "")).strip():
+                raise ProjectError(f"分镜 {shot_id} 缺少 voice_events 或兼容旧版 narration")
             scene_id = str(shot.get("scene_id", "")).strip()
             if scene_ids and scene_id not in scene_ids:
                 raise ProjectError(f"分镜 {shot_id} 引用了不存在的 scene_id：{scene_id}")
@@ -153,12 +158,13 @@ def main() -> int:
                     visual_ready = True
                     visual_label = image.name
             if voice is None:
-                missing.append(f"缺少旁白：assets/voice/{shot_id}.wav（也支持 mp3/m4a/aac/flac/ogg）")
+                missing.append(f"缺少分镜语音轨道：assets/voice/{shot_id}.wav（包含旁白/对白；也支持 mp3/m4a/aac/flac/ogg）")
+            event_count = len(events_by_shot.get(shot_id, []))
             if visual_ready and voice:
                 duration = probe_duration(voice, ffprobe) if ffprobe else None
                 ready += 1
-                suffix = f"，旁白 {duration:.2f}s" if duration is not None else ""
-                print(f"[OK] {shot_id}: {visual_label} + {voice.name}{suffix}")
+                suffix = f"，语音 {duration:.2f}s" if duration is not None else ""
+                print(f"[OK] {shot_id}: {visual_label} + {voice.name}（{event_count} 个语音事件）{suffix}")
 
         video = config.get("video", {})
         width, height = int(video.get("width", 1080)), int(video.get("height", 1920))
@@ -253,7 +259,7 @@ def main() -> int:
                 )
         print(f"\n检查通过：{len(shots)} 个分镜，视频画布 {width}x{height}。")
         print(f"转场默认值：{default_transition}，镜头运动默认值：{default_motion}，字幕烧录：{burn_in}")
-        print(f"AI 视频素材：{video_ready} 个，视频模型无音频；旁白仍由本地 TTS 生成")
+        print(f"AI 视频素材：{video_ready} 个，视频模型无音频；旁白/对白由本地 YoVoice TTS 生成")
         return 0
     except (ProjectError, ValueError, TypeError, KeyError) as exc:
         print(f"错误：{exc}")
