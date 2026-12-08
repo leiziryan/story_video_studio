@@ -141,38 +141,15 @@ Manifest 会记录 shot_id、event_id、speaker_id、语音类型、文本、停
 统一入口：
 
 ```bash
+python scripts/prepare_tts.py projects/demo
 python scripts/generate_tts.py projects/demo --all
 ```
 
-每条事件先生成独立 WAV，保存在 `assets/voice_events/<event_id>.wav`；所有事件成功后，再按分镜顺序及 `pause_after_sec` 拼接为 `assets/voice/<shot_id>.wav`。实际 WAV 时长和事件起止时间保存在 `build/voice_timeline.json`。
+生产单位是 `voice_event`，而不是 shot。每条事件独立生成原始 WAV；一个分镜的所有事件成功后，再按数组顺序拼接并按 `pause_after_sec` 插入静音，生成最终 `assets/voice/<shot_id>.wav`。真实事件起止时间写入 `build/voice_timeline.json`。
 
-`tts.backend` 仅决定底层请求方式，不改变事件清单和输出结构：
+### 5.1 配置说话人音色
 
-- `cli`：每个事件调用 `yovoice generate`，应用该 speaker 的 reference、reference_text 和 options。
-- `serve`：通过一个常驻 YoVoice 服务串行生成，参考音色上传后缓存 voiceId，每个事件通过 voiceId 选择说话人。
-- `--shot shot_003`：处理该分镜内的全部语音事件，并重新组装该分镜 WAV。
-- `--force`：重新生成选中分镜内全部事件；旧的最终分镜 WAV 只有在生成和组装都成功后才会被替换。
-- `--dry-run`：预览事件级调用计划，不推理、不拼接音频。
-
-
-### 5.1 render_config.json：说话人到参考音色的映射
-
-V5 只有一个正式 TTS 入口：
-
-```bash
-python scripts/generate_tts.py projects/demo --all
-```
-
-脚本读取 `projects/demo/render_config.json` 中的 `tts.backend`：
-
-- `"cli"`：逐镜调用 `yovoice generate`。
-- `"serve"`：调用 YoVoice 常驻 HTTP 服务。
-
-不再使用独立的 `generate_tts_serve.py` 作为正式入口。
-
-### 5.1 配置 `render_config.json`
-
-`voice_cast[].id` 与 `tts.voices` 的 key 对应。每个声音角色独立设置参考音频和准确参考原文；CLI 和 serve 共用这份映射。下面同时配置旁白、哥哥和弟弟：
+`story.json` 的 `voice_cast[].id` 与 `render_config.json` 的 `tts.voices` key 对应。示例：
 
 ```json
 "tts": {
@@ -220,132 +197,61 @@ python scripts/generate_tts.py projects/demo --all
 }
 ```
 
-切换为 CLI，只需将 `"backend": "cli"`。参考音频映射、事件 Manifest、原始事件 WAV、分镜合成结果和字幕时间轴均保持不变。
+切换到 CLI 后端，只需要将 `"backend": "cli"`。角色参考音频、参考文本、options 和事件输出目录完全相同；只有调用方式不同。
 
-`voices.<speaker_id>` 可设置 `reference`、`reference_text`、`voice`、`voice_description`、`language`、`options`；serve 还可设置 `serve.voice_id` 使用已存在的服务端音色。CosyVoice3 CLI 需要有效 reference；serve 可使用 reference 上传，也可复用 voice_id。
+- CLI：每条事件映射到 `yovoice generate --reference ... --reference-text ...`。
+- serve：每种参考音频先上传到 `/v1/voices`，缓存返回的 `voiceId`；每条事件生成请求携带对应 `voiceId` 和顶层 `referenceText`。
+- serve 服务只允许一个上传/生成任务占用引擎，本项目按事件串行提交，不并行调用。
 
-参数覆盖顺序为：全局默认 → by_shot → voices.<speaker_id> → by_event.<event_id>。options 对象按 key 合并。这样可以统一控制角色音色，同时让某个镜头或某一句台词拥有独立语速参数。
+配置覆盖顺序：全局默认 → `by_shot[shot_id]` → `voices[speaker_id]` → `by_event[event_id]`。options 对象会按 key 合并。一个角色可以在特定事件中覆盖语速或其他模型参数。
 
-切换为 CLI 后端，只需要将：
+CosyVoice3 CLI 需要参考音频；serve 可使用 `voices.<speaker_id>.reference` 上传，也可通过 `voices.<speaker_id>.serve.voice_id` 或 `voices.<speaker_id>.voice_id` 使用已经存在的音色 ID。参考文本必须与对应参考音频实际录音内容一致。
 
-```json
-"backend": "cli"
-```
-
-其余基础字段仍由同一个 `generate_tts.py` 读取。CLI 模式不需要 `serve` 子配置。
-
-可配置字段：
-
-| 字段 | 作用 |
-|---|---|
-| `backend` | TTS 后端，`cli` 或 `serve` |
-| `cli_path` | YoVoice CLI 名称或绝对路径，供 CLI 后端使用 |
-| `model` | 模型 ID，例如 `cosyvoice3-0.5b-q8` |
-| `reference` | 参考音频，相对项目目录或绝对路径；CLI 通过 `--reference` 使用，serve 用于上传参考音色 |
-| `reference_text` | 参考音频中实际说出的准确原文；CLI 映射为 `--reference-text`，serve 映射为 HTTP 顶层 `referenceText` |
-| `voice` | 可选 CLI `--voice`，用于支持该参数的模型 |
-| `voice_description` | 可选 CLI `--voice-description`；serve 是否支持取决于模型和 API Schema |
-| `language` | 可选语言设置；serve 使用 HTTP `language` 字段 |
-| `options` | 模型高级参数；CLI 映射为 `--option key=value`，serve 按 `model_options_key` 放入 `modelOptions` 的模型家族节点 |
-| `extra_args` | 额外 CLI 参数数组；仅用于 YoVoice 确认支持的 CLI 参数 |
-| `text_dir` | 逐镜 TXT 目录 |
-| `output_dir` | WAV 输出目录 |
-| `timeout_sec` | CLI 单次生成超时秒数 |
-| `retries` | CLI 失败重试次数 |
-| `data_dir` | 可选 YoVoice 数据目录，对应 CLI `--data-dir` |
-| `by_shot` | 某个 shot 单独覆盖模型、参考音频、参考文本、语速等参数 |
-
-`reference_text` 必须是参考音频中实际说出的文字，而不是当前分镜旁白。参考音频与文本不匹配，会影响语音克隆效果。
-
-#### `by_shot` 分镜级覆盖
-
-```json
-"by_shot": {
-  "shot_002": {
-    "options": { "speed": 0.92 }
-  }
-}
-```
-
-`by_shot` 中配置的字段覆盖对应全局 TTS 字段。CosyVoice3 必须有有效的 `reference`（或在 serve 中配置有效 `voice_id`）；其他模型可依据各自要求使用 `reference`、`voice` 或 `voice_description`。
-
-### 5.2 CLI 与 serve 的参考文本传递差异
-
-两种后端读取同一份 `tts.reference_text`，但参数形式不同：
-
-**CLI：**
+### 5.2 生成命令
 
 ```bash
-yovoice generate \
-  --model cosyvoice3-0.5b-q8 \
-  --reference assets/reference/shy_girl.wav \
-  --reference-text "欢迎来到空间站，系统已启动。" \
-  --text-file build/tts_text/shot_001.txt \
-  --output assets/voice/shot_001.wav
-```
+# 导出所有语音事件 TXT 与 manifest
+python scripts/prepare_tts.py projects/demo
 
-**serve：** 先通过 `POST /v1/voices?name=...` 上传参考音频，取得 `voiceId`；生成请求使用顶层 `referenceText`：
+# 预览所有事件的 TTS 调用，不执行推理
+python scripts/generate_tts.py projects/demo --all --dry-run
 
-```json
-{
-  "text": "当前分镜旁白",
-  "modelId": "cosyvoice3-0.5b-q8",
-  "voiceId": "上传参考音频后返回的 voice ID",
-  "referenceText": "欢迎来到空间站，系统已启动。",
-  "modelOptions": {
-    "cosyvoice3": {
-      "speed": 1.0
-    }
-  }
-}
-```
-
-这是 YoVoice v0.9.7 本机 `/docs/openapi.json` 的 `components.requestBodies.Generation` Schema 已确认的结构：
-
-- `referenceText` 是 `Generation` 的顶层属性，描述为参考音频的文本转录。
-- `modelOptions` 是独立的高级参数对象，按模型家族分组。
-- `Generation` 的 `additionalProperties` 为 `false`，因此不要发送 Schema 未声明的顶层字段。
-- 不要把参考文本放进 `modelOptions.cosyvoice3.reference_text`。该路径不是当前 v0.9.7 `Generation` Schema 声明的参考文本入口，曾导致 `paramsOutOfRange`。
-
-注意大小写：HTTP 字段是 `referenceText`（驼峰命名）；项目配置字段仍是 `reference_text`（snake_case）。
-
-### 5.3 只生成一个分镜
-
-```bash
-python scripts/generate_tts.py projects/demo --shot shot_001
-```
-
-### 5.4 批量生成全部分镜
-
-```bash
+# 生成全部事件，并组装每镜最终语音轨道
 python scripts/generate_tts.py projects/demo --all
-```
 
-批量默认遇到失败后继续处理其他分镜；需要遇错即停时：
+# 只重做 shot_003 内的全部语音事件
+python scripts/generate_tts.py projects/demo --shot shot_003 --force
 
-```bash
+# 批量失败时立即停止
 python scripts/generate_tts.py projects/demo --all --fail-fast
 ```
 
-检查执行计划，不实际调用 YoVoice：
+### 5.3 输出文件与重试策略
 
-```bash
-python scripts/generate_tts.py projects/demo --all --dry-run
+```text
+assets/
+├── reference/
+│   ├── narrator.wav
+│   ├── brother.wav
+│   └── younger.wav
+├── voice_events/
+│   ├── voice_001_001.wav
+│   ├── voice_001_002.wav
+│   └── ...
+└── voice/
+    ├── shot_001.wav
+    ├── shot_002.wav
+    └── ...
+
+build/
+├── tts_text/
+├── tts_manifest.csv
+├── tts_manifest.json
+├── voice_timeline.json
+└── yovoice_serve_state.json
 ```
 
-### 5.5 已有文件、强制重做与异常处理
-
-- 默认策略是 **skip-existing**：`shot_001.wav` 已存在且有效就跳过，不重新消耗 TTS 推理时间。
-- 需要重做某一个分镜：`python scripts/generate_tts.py projects/demo --shot shot_001 --force`。
-- 全部强制重做：`python scripts/generate_tts.py projects/demo --all --force`。
-- `--force` 不会先删除旧 WAV。脚本先让后端输出到临时 WAV，校验成功后再替换正式文件；失败时保留原有文件。
-- CLI 后端会记录 YoVoice 命令、stdout、stderr、耗时和退出码。
-- serve 后端会记录 `requestId`、任务状态与参数指纹；任务完成后下载 WAV，校验 RIFF/WAVE，再替换目标文件。
-- YoVoice 返回非零退出码、HTTP 错误、超时、输出文件缺失或 WAV 头无效时，标记该 shot 失败并保留日志。
-
-### 5.2 参考音频与参考文本
-
-CLI 将角色配置映射为 `--reference` 和 `--reference-text`；serve 先调用 `POST /v1/voices` 上传参考音频并缓存返回的 voiceId，再将对应 referenceText 作为 Generation 顶层字段发送。服务端忙时按配置串行重试，不会并发上传/生成。
+已有且有效的事件 WAV 默认跳过；`--force` 才重新生成。单个事件生成失败时，不会组装覆盖该镜头的最终 WAV。只有所选镜头所有事件都准备好且组装成功，才会替换该镜头 WAV。没有语音事件的静默镜头会依据 `estimated_seconds` 生成静音 WAV，使视频渲染仍有明确时长。
 
 ## 6. 事件级字幕时间轴
 
@@ -551,7 +457,7 @@ V3 已有功能保持不变：
 | `输出文件已存在` | 正常情况下脚本输出到唯一临时文件，不会撞正式文件；若直接手工执行 CLI，改文件名或先备份旧文件 |
 | `yovoice` 找不到 | 配置 `cli_path` 绝对路径，或将 CLI 所在目录加入 PATH |
 | 普通字幕显示不完整 | 调整 max_chars_per_line、font_size 和左右边距后重渲染 |
-| 字幕与旁白略有偏差 | 当前按文本长度和标点停顿估算；可优化分句，避免过长且不规则的停顿 |
+| 字幕与语音略有偏差 | 当前按文本长度和标点停顿估算；可优化分句，避免过长且不规则的停顿 |
 | YoVoice CLI 超时 | 调大对应 `timeout_sec`；失败日志保存在 `build/logs/` |
 | serve 返回 HTTP 400 `paramsOutOfRange` | 检查请求是否把参考文本放在顶层 `referenceText`；不要将其嵌入 `modelOptions.cosyvoice3.reference_text`；同时检查 `modelOptions` 中的模型参数是否符合当前模型要求 |
 | serve 返回 `ConnectionRefusedError` | 检查 YoVoice serve 是否正在运行，以及 `base_url`、端口是否与 `127.0.0.1:8080` 一致 |
