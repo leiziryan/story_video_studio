@@ -82,7 +82,7 @@ def main() -> int:
             if not isinstance(profile_serve, dict):
                 raise ProjectError(f"tts.voices.{speaker_id}.serve 必须是 JSON 对象")
             reference_value = profile.get("reference", tts_config.get("reference"))
-            voice_id = profile.get("voice_id", profile_serve.get("voice_id", global_voice_id))
+            voice_id = profile.get("voice_id") or profile_serve.get("voice_id") or global_voice_id
             if tts_model.startswith("cosyvoice3"):
                 usable_reference_or_id = bool(voice_id) if tts_backend == "serve" else False
                 if tts_backend == "serve":
@@ -93,16 +93,24 @@ def main() -> int:
                     missing.append(
                         f"声音角色 {speaker_id} 缺少 CosyVoice3 参考音频；serve 可改用已存在的 voice_id"
                     )
-            if reference_value:
+            if reference_value and (tts_backend == "cli" or not voice_id):
                 reference_path = Path(str(reference_value)).expanduser()
                 if not reference_path.is_absolute():
                     reference_path = project_dir / reference_path
                 if not reference_path.is_file():
                     missing.append(f"声音角色 {speaker_id} 的参考音频不存在：{reference_path}")
+        shot_definitions = {
+            str(shot.get("id", "")): shot
+            for shot in shots if isinstance(shot, dict)
+        }
         for event in events:
+            # Legacy narration projects only need their final per-shot WAV to remain renderable.
+            if "voice_events" not in shot_definitions.get(str(event["shot_id"]), {}):
+                continue
             event_wav = event_output_dir / f"{event['id']}.wav"
             if not event_wav.is_file():
-                missing.append(f"缺少语音事件原始 WAV：{event_wav.relative_to(project_dir) if event_wav.is_relative_to(project_dir) else event_wav}")
+                relative = event_wav.relative_to(project_dir) if event_wav.is_relative_to(project_dir) else event_wav
+                missing.append(f"缺少语音事件原始 WAV：{relative}")
         ffprobe = None if args.skip_tools else require_tool("ffprobe")
         video_generation = config.get("video_generation", {})
         if not isinstance(video_generation, dict):
