@@ -18,9 +18,15 @@ def main() -> int:
     project_dir = args.project_dir.resolve()
 
     try:
-        story, _ = get_project_files(project_dir)
+        story, config = get_project_files(project_dir)
         events = flatten_voice_events(story)
-        output_dir = project_dir / "build" / "tts_text"
+        tts_config = config.get("tts", {})
+        if not isinstance(tts_config, dict):
+            raise ProjectError("render_config.json 的 tts 必须是对象")
+        text_dir_value = str(tts_config.get("text_dir", "build/tts_text"))
+        event_dir_value = str(tts_config.get("event_output_dir", "assets/voice_events"))
+        shot_dir_value = str(tts_config.get("output_dir", "assets/voice"))
+        output_dir = project_dir / text_dir_value
         output_dir.mkdir(parents=True, exist_ok=True)
         manifest_path = project_dir / "build" / "tts_manifest.csv"
         manifest_json_path = project_dir / "build" / "tts_manifest.json"
@@ -32,8 +38,8 @@ def main() -> int:
             event_id = str(event["id"])
             txt_path = output_dir / f"{event_id}.txt"
             txt_path.write_text(str(event["text"]).strip() + "\n", encoding="utf-8")
-            event_voice = project_dir / "assets" / "voice_events" / f"{event_id}.wav"
-            shot_voice = project_dir / "assets" / "voice" / f"{event['shot_id']}.wav"
+            event_voice = project_dir / event_dir_value / f"{event_id}.wav"
+            shot_voice = project_dir / shot_dir_value / f"{event['shot_id']}.wav"
             row = {
                 "shot_id": str(event["shot_id"]),
                 "shot_no": str(event["shot_no"]),
