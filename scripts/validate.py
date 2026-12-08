@@ -57,6 +57,52 @@ def main() -> int:
         events_by_shot: dict[str, list[dict[str, object]]] = {}
         for event in events:
             events_by_shot.setdefault(str(event["shot_id"]), []).append(event)
+
+        tts_config = config.get("tts", {})
+        if not isinstance(tts_config, dict):
+            raise ProjectError("tts 必须是 JSON 对象")
+        tts_backend = str(tts_config.get("backend", "cli")).strip().lower()
+        if tts_backend not in {"cli", "serve"}:
+            raise ProjectError("tts.backend 仅支持 cli 或 serve")
+        tts_model = str(tts_config.get("model", "")).strip()
+        voice_profiles = tts_config.get("voices", {})
+        if not isinstance(voice_profiles, dict):
+            raise ProjectError("tts.voices 必须是按 speaker_id 索引的对象")
+        serve_defaults = tts_config.get("serve", {})
+        if not isinstance(serve_defaults, dict):
+            raise ProjectError("tts.serve 必须是 JSON 对象")
+        global_voice_id = serve_defaults.get("voice_id")
+        event_output_dir = project_dir / str(tts_config.get("event_output_dir", "assets/voice_events"))
+        used_speakers = {str(event["speaker_id"]) for event in events}
+        for speaker_id in used_speakers:
+            profile = voice_profiles.get(speaker_id, {})
+            if not isinstance(profile, dict):
+                raise ProjectError(f"tts.voices.{speaker_id} 必须是 JSON 对象")
+            profile_serve = profile.get("serve", {})
+            if not isinstance(profile_serve, dict):
+                raise ProjectError(f"tts.voices.{speaker_id}.serve 必须是 JSON 对象")
+            reference_value = profile.get("reference", tts_config.get("reference"))
+            voice_id = profile.get("voice_id", profile_serve.get("voice_id", global_voice_id))
+            if tts_model.startswith("cosyvoice3"):
+                usable_reference_or_id = bool(voice_id) if tts_backend == "serve" else False
+                if tts_backend == "serve":
+                    usable_reference_or_id = usable_reference_or_id or bool(reference_value)
+                else:
+                    usable_reference_or_id = bool(reference_value)
+                if not usable_reference_or_id:
+                    missing.append(
+                        f"声音角色 {speaker_id} 缺少 CosyVoice3 参考音频；serve 可改用已存在的 voice_id"
+                    )
+            if reference_value:
+                reference_path = Path(str(reference_value)).expanduser()
+                if not reference_path.is_absolute():
+                    reference_path = project_dir / reference_path
+                if not reference_path.is_file():
+                    missing.append(f"声音角色 {speaker_id} 的参考音频不存在：{reference_path}")
+        for event in events:
+            event_wav = event_output_dir / f"{event['id']}.wav"
+            if not event_wav.is_file():
+                missing.append(f"缺少语音事件原始 WAV：{event_wav.relative_to(project_dir) if event_wav.is_relative_to(project_dir) else event_wav}")
         ffprobe = None if args.skip_tools else require_tool("ffprobe")
         video_generation = config.get("video_generation", {})
         if not isinstance(video_generation, dict):
@@ -208,9 +254,6 @@ def main() -> int:
         max_chars = int(subtitles.get("max_chars_per_line", 16))
         if not 6 <= max_chars <= 40:
             raise ProjectError("subtitles.max_chars_per_line 必须在 6 到 40 之间")
-        tts = config.get("tts", {})
-        if not isinstance(tts, dict):
-            raise ProjectError("tts 必须是 JSON 对象")
 
         audio = config.get("audio", {})
         bg = audio.get("background_music")
