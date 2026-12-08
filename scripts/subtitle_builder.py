@@ -273,7 +273,7 @@ def main() -> int:
             shot_id = str(shot["id"])
             voice_path = find_voice(project_dir, shot_id)
             if voice_path is None:
-                raise ProjectError(f"缺少旁白 WAV：assets/voice/{shot_id}.wav")
+                raise ProjectError(f"缺少分镜语音轨道 WAV：assets/voice/{shot_id}.wav")
             duration = probe_duration(voice_path, ffprobe)
             voice_durations[shot_id] = duration
             shot_ids.append(shot_id)
