@@ -100,6 +100,9 @@ def build_command(
         command.extend(["--reference-text", reference_text])
     for key in ("voice", "voice_description", "language"):
         value = str(cfg.get(key, "")).strip()
+        if key == "voice_description" and model.lower().startswith("cosyvoice3") and reference_text:
+            # Reference-clone mode wins over instruction-mode voice descriptions.
+            continue
         if value:
             flag = "--" + key.replace("_", "-")
             command.extend([flag, value])
@@ -257,7 +260,17 @@ def main() -> int:
                 profile_description = str(
                     event.get("voice_description") or event_cfg.get("voice_description") or ""
                 ).strip()
-                if dynamic_delivery or profile_description:
+                model_name = str(event_cfg.get("model", "")).strip().lower()
+                reference_text = str(event_cfg.get("reference_text", "")).strip()
+
+                # CosyVoice3 treats reference-text cloning and voice-description
+                # instruction as mutually exclusive synthesis modes. When a
+                # reference transcript is configured, preserve the per-speaker
+                # reference voice and do not send the event delivery hints.
+                use_reference_clone = model_name.startswith("cosyvoice3") and bool(reference_text)
+                if use_reference_clone:
+                    event_cfg.pop("voice_description", None)
+                elif dynamic_delivery or profile_description:
                     event_cfg["voice_description"] = "；".join(
                         part for part in (profile_description, dynamic_delivery) if part
                     )
