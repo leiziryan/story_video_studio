@@ -330,8 +330,6 @@ def generate_with_serve(
     reference_path = Path(str(reference_value)).expanduser() if reference_value else None
     if reference_path and not reference_path.is_absolute():
         reference_path = (project_dir / reference_path).resolve()
-    if model.startswith("cosyvoice3") and (not reference_path or not reference_path.is_file()):
-        raise ProjectError(f"CosyVoice3 需要有效的参考音频，分镜 {shot_id}：{reference_path}")
     if reference_path and not reference_path.is_file():
         raise ProjectError(f"参考音频不存在：{reference_path}")
 
