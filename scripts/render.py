@@ -495,7 +495,7 @@ def main() -> int:
             visual_mode = resolve_visual_mode(shot, image_path, video_path, fallback_to_image)
             voice_path = find_voice(project_dir, shot_id)
             if voice_path is None:
-                raise ProjectError(f"缺少分镜旁白：assets/voice/{shot_id}.wav（支持常见音频格式）")
+                raise ProjectError(f"缺少分镜语音轨道：assets/voice/{shot_id}.wav（支持常见音频格式）")
             if "voice_events" not in shot and not str(shot.get("narration", "")).strip():
                 raise ProjectError(f"分镜 {shot_id} 缺少 voice_events 或兼容旧版 narration")
             image_paths.append(image_path)
