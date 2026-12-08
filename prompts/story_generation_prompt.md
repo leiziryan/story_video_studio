@@ -165,14 +165,53 @@
 `transition_in` 表示进入当前镜头时的转场。允许：
 `fade`、`fadeblack`、`fadewhite`、`dissolve`、`wipeleft`、`wiperight`、`wipeup`、`wipedown`、`slideleft`、`slideright`、`slideup`、`slidedown`、`circleopen`、`circleclose`、`pixelize`、`radial`、`smoothleft`、`smoothright`、`smoothup`、`smoothdown`、`coverleft`、`coverright`、`coverup`、`coverdown`。转场时长建议 0.3-0.6 秒。第一镜转场会被忽略。
 
-## 七、旁白与字幕
+## 七、声音事件设计与字幕
 
-- `narration` 是该镜头唯一需要交给 YoVoice 的配音文本。
-- 每镜建议 1-3 句，保持语义完整、口语自然。
-- 不要把镜头说明、画面提示词、角色名或音效说明混进旁白。
-- 旁白必须与当前镜头的视觉动作和时间一致。
-- 字幕由本地程序从 `narration` 自动生成语义片段，最终画面字幕不显示任何标点符号。不要额外生成字幕字段。
-- 视频模型不生成声音。所有对白、旁白、音乐和音效均由本地音频流程控制。
+声音采用独立于视觉分镜的事件模型。一个分镜可以没有语音事件、只有一个语音事件，也可以包含多条旁白和不同角色的对白。声音事件按数组顺序播放；第一版不设计重叠说话，避免不必要的时间轴复杂度。
+
+### 全片声音角色 voice_cast
+
+必须输出顶层 `voice_cast` 数组，定义全片所有声音身份：
+- 至少定义一个旁白声音角色，ID 建议为 `voice_narrator`。
+- 每个需要开口说话的故事角色定义一个声音角色。
+- `id` 是稳定的声音角色 ID；`name` 是展示名称；`type` 只能是 `narrator` 或 `character`。
+- 角色声音使用 `character_id` 关联 `characters[].id`；旁白不需要 character_id。
+- `voice_description` 描述听感年龄、音域、音色、性别表现、语气特征和辨识度，不要写参考音频路径、模型 ID 或本地文件名。
+- 角色视觉身份与声音身份分开管理。一个 character 可以关联一个 voice_cast 项；不同角色也允许有意共用同一个声音身份。
+- `voice_cast[].id` 必须唯一，且在整部故事中保持稳定。
+
+### 分镜内声音事件 voice_events
+
+每个 shot 必须输出 `voice_events` 数组。数组顺序就是该分镜的语音播放顺序。不要再把 `narration` 作为新格式的主要配音字段。
+
+每个事件必须提供：
+- `id`：全片唯一的语音事件 ID，例如 `voice_003_001`。
+- `type`：`narration` 或 `dialogue`。
+- `speaker_id`：引用 `voice_cast[].id`。
+- `text`：实际需要朗读的文本，只包含说出的内容，不包含角色名、动作说明或情绪标签。
+- `emotion`：情绪，例如平静、好奇、惊讶、害怕、坚定、开心；不需要时使用自然。
+- `delivery`：可执行的语气和表达方式，例如轻声提醒、急促但清晰、兴奋地喊出；不要用长篇文学描写。
+- `pause_after_sec`：本事件结束后到下一事件开始前的停顿秒数，范围 0-3；最后一个事件通常设为 0。
+
+规则：
+1. `type="narration"` 必须引用 `type="narrator"` 的声音角色；`type="dialogue"` 必须引用 `type="character"` 的声音角色。
+2. 每个 speaker_id 必须能在 voice_cast 中找到；每个 dialogue 的 character_id 必须对应 characters 中的真实角色。
+3. 角色对白必须明确自然的说话对象和上下文，避免所有角色都在自言自语。
+4. 多人对话要有清晰轮次、合理停顿和不同人物的语言习惯，不得仅靠在旁白里写“哥哥说”“弟弟回答”来模拟对白。
+5. 旁白负责背景、动作、时空衔接；对白负责角色交流、冲突、情绪表达和推动剧情。不要把所有叙事都改成对白，也不要让对白重复旁白已经表达的信息。
+6. 同一个 shot 可以按“旁白 → 对白 → 对白 → 旁白”交替安排。对话轮次较多时，应考虑拆成多个视觉分镜。
+7. 只生成顺序播放的事件，不生成重叠时间、不填写虚构的音频时长或绝对时间戳。真实时间由 TTS 输出 WAV 后测量。
+8. 事件文本要适合目标年龄，句子简短、口语自然。不要在 TTS 文本里添加括号式舞台指示。
+9. 对话画面必须提供合理的空间位置、视线方向和听者反应。说话人切换时，可通过双人同框、说话者近景和听者反应镜头表达；不要要求当前无声视频模型生成声音或自动口型同步。
+10. `sfx_suggestion` 继续作为画面/后期音效建议，它不是语音事件，不得混入 voice_events。
+
+### 字幕原则
+
+- 字幕内容以 voice_events.text 为准，按事件顺序生成。
+- 每条语音事件的字幕起止时间由本地程序根据实际 WAV 时长和事件停顿计算，不要让 LLM 猜测时间戳。
+- 默认字幕不显示标点；是否显示说话人名称由后期配置控制，不在事件 text 中重复写角色名。
+- 可选 `subtitle_text` 用于显示更短的字幕；缺省时使用 text。不要改变原始朗读文本。
+- 视频模型不生成旁白、对白、背景音乐或音效；所有音频由本地 TTS 与 FFmpeg 流程生成和混合。
 
 ## 八、输出 JSON 结构
 
@@ -180,7 +219,7 @@
 
 ```json
 {
-  "schema_version": "2.0",
+  "schema_version": "3.0",
   "project_title": "故事标题",
   "language": "zh-CN",
   "target_audience": "目标年龄",
@@ -223,6 +262,21 @@
       "reference_prompt": "用于生成角色参考图的提示词",
       "personality": "性格",
       "role": "故事作用"
+    }
+  ],
+  "voice_cast": [
+    {
+      "id": "voice_narrator",
+      "type": "narrator",
+      "name": "旁白",
+      "voice_description": "温柔、清晰、富有故事感的成年讲述者"
+    },
+    {
+      "id": "voice_001",
+      "type": "character",
+      "character_id": "char_001",
+      "name": "角色名",
+      "voice_description": "角色具有辨识度的声音年龄、音色和表达特征"
     }
   ],
   "scenes": [
@@ -291,7 +345,26 @@
         "reference_shot_ids": [],
         "must_match": ["角色衣服不变", "道具仍在角色右手"]
       },
-      "narration": "这一镜对应的旁白",
+      "voice_events": [
+        {
+          "id": "voice_001_001",
+          "type": "narration",
+          "speaker_id": "voice_narrator",
+          "text": "旁白朗读内容",
+          "emotion": "自然",
+          "delivery": "温柔、清晰地讲述",
+          "pause_after_sec": 0.2
+        },
+        {
+          "id": "voice_001_002",
+          "type": "dialogue",
+          "speaker_id": "voice_001",
+          "text": "我们一起出发吧！",
+          "emotion": "开心",
+          "delivery": "自然、积极地说",
+          "pause_after_sec": 0
+        }
+      ],
       "estimated_seconds": 5,
       "sfx_suggestion": ""
     }
@@ -299,6 +372,14 @@
 }
 ```
 
+
+新增声音事件自检：
+- 顶层必须有非空 `voice_cast`，声音角色 ID 不重复；至少有一个 narrator。
+- 每个 shot 必须有 `voice_events` 数组；可以为空，但整部故事至少有一个事件。
+- 每个 voice_event 的 ID 在全片唯一，speaker_id 必须引用已定义的 voice_cast ID。
+- narration 事件只能引用 narrator；dialogue 事件只能引用 character，并且角色必须在 characters 中存在。
+- text 必须是实际朗读文本；pause_after_sec 必须在 0-3 秒内；不得输出虚构时长或绝对时间戳。
+- 新格式不再输出 shot.narration；不要同时把相同内容复制到 narration 和 voice_events，避免重复配音。
 ## 九、字段规则与输出前自检
 
 1. `visual_mode` 只能是 `"video"` 或 `"image"`。静态分镜必须是 `"image"`，视频分镜必须是 `"video"`。
