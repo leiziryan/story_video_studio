@@ -198,13 +198,34 @@ class YoVoiceServeClientTests(unittest.TestCase):
         }
         (self.project / "render_config.json").write_text(json.dumps(config), encoding="utf-8")
         (self.project / "build" / "tts_text" / "shot_001.txt").write_text("你好，欢迎来到森林。", encoding="utf-8")
+        fake_bin = self.work / "fake-bin"
+        fake_bin.mkdir()
+        fake_ffmpeg = fake_bin / "ffmpeg"
+        fake_ffmpeg.write_text(
+            "#!/usr/bin/env python3\\n"
+            "import sys, wave\\n"
+            "with wave.open(sys.argv[-1], 'wb') as out:\\n"
+            " out.setnchannels(2); out.setsampwidth(2); out.setframerate(48000)\\n"
+            " out.writeframes(b'\\\\x00\\\\x00\\\\x00\\\\x00' * 4800)\\n",
+            encoding="utf-8",
+        )
+        fake_ffprobe = fake_bin / "ffprobe"
+        fake_ffprobe.write_text("#!/usr/bin/env python3\\nprint('0.1')\\n", encoding="utf-8")
+        fake_ffmpeg.chmod(0o755)
+        fake_ffprobe.chmod(0o755)
+
         script = Path(__file__).resolve().parents[1] / "scripts" / "generate_tts.py"
         result = subprocess.run(
             [sys.executable, str(script), str(self.project), "--shot", "shot_001"],
             cwd=str(script.parents[1]), text=True, capture_output=True, timeout=30,
-            env={**os.environ, "TEST_YOVOICE_TOKEN": self.server.token},
+            env={
+                **os.environ,
+                "PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", ""),
+                "TEST_YOVOICE_TOKEN": self.server.token,
+            },
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.project / "assets" / "voice_events" / "shot_001_narration.wav").is_file())
         self.assertTrue((self.project / "assets" / "voice" / "shot_001.wav").is_file())
 
     def test_two_reference_voices_switch_without_restarting_the_serve_client(self):
