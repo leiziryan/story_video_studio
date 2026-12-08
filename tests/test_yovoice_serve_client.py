@@ -247,6 +247,32 @@ class YoVoiceServeClientTests(unittest.TestCase):
         self.assertEqual(self.server.requests[1]["referenceText"], "弟弟参考原文")
         self.assertEqual(self.server.requests[0]["modelId"], self.server.requests[1]["modelId"])
 
+    def test_preconfigured_serve_voice_id_does_not_require_local_reference_file(self):
+        text_path = self.project / "build" / "tts_text" / "voice_preconfigured.txt"
+        text_path.write_text("我已经准备好了。", encoding="utf-8")
+        output = self.project / "assets" / "voice" / "voice_preconfigured.wav"
+        generate_with_serve(
+            project_dir=self.project,
+            shot={"id": "voice_preconfigured"},
+            text_path=text_path,
+            final_wav=output,
+            tts_cfg={
+                "model": "cosyvoice3-0.5b-q8",
+                "reference_text": "服务端已登记音色的参考原文",
+            },
+            serve_cfg={
+                "base_url": self.base_url,
+                "token_env": "TEST_YOVOICE_TOKEN",
+                "voice_id": "preconfigured-voice-id",
+                "model_options_key": "cosyvoice3",
+                "poll_interval_sec": 1,
+            },
+        )
+        self.assertTrue(output.is_file())
+        self.assertEqual(self.server.voice_uploads, 0)
+        self.assertEqual(self.server.requests[0]["voiceId"], "preconfigured-voice-id")
+        self.assertEqual(self.server.requests[0]["referenceText"], "服务端已登记音色的参考原文")
+
 
 if __name__ == "__main__":
     unittest.main()
