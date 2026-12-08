@@ -73,7 +73,6 @@ def resolve_event_tts_config(
             serve_cfg.update(override)
     if voice_cfg.get("voice_id") is not None:
         serve_cfg["voice_id"] = voice_cfg["voice_id"]
-    serve_cfg.setdefault("reference_voice_name", f"{speaker_id}-{event_id}")
     serve_cfg["reference_voice_name"] = f"{speaker_id}"
     merged["serve"] = serve_cfg
     return merged, serve_cfg
@@ -152,8 +151,6 @@ def main() -> int:
         else:
             shot_ids = {str(shot["id"]) for shot in shots}
         selected_events = [event for event in all_events if event["shot_id"] in shot_ids]
-        if not selected_events:
-            raise ProjectError("选中的分镜没有可生成的 voice_events")
 
         tts_cfg = config.get("tts", {})
         if not isinstance(tts_cfg, dict):
@@ -194,6 +191,10 @@ def main() -> int:
             try:
                 event_cfg, serve_cfg = resolve_event_tts_config(tts_cfg, event)
                 event_cfg["_speaker_id"] = event["speaker_id"]
+                dynamic_delivery = "，".join(part for part in (str(event.get("emotion", "")).strip(), str(event.get("delivery", "")).strip()) if part)
+                profile_description = str(event.get("voice_description", "")).strip()
+                if dynamic_delivery or profile_description:
+                    event_cfg["voice_description"] = "；".join(part for part in (profile_description, dynamic_delivery) if part)
                 if args.dry_run:
                     if backend == "cli":
                         command = build_command(cli, project_dir, text_path, final_wav, event_cfg)
@@ -249,9 +250,10 @@ def main() -> int:
         timeline_shots = read_voice_timeline(timeline_path)
         ffmpeg = require_tool("ffmpeg")
         ffprobe = require_tool("ffprobe")
-        events_by_shot: dict[str, list[dict[str, Any]]] = {}
+        events_by_shot: dict[str, list[dict[str, Any]]] = {shot_id: [] for shot_id in shot_ids}
         for event in selected_events:
             events_by_shot.setdefault(str(event["shot_id"]), []).append(event)
+        shot_by_id = {str(shot["id"]): shot for shot in shots}
         for shot_id, events in events_by_shot.items():
             paths = {
                 str(event["id"]): event_dir / f"{event['id']}.wav"
@@ -263,6 +265,7 @@ def main() -> int:
             assembled = assemble_shot_audio(
                 shot_id=shot_id, events=events, event_paths=paths,
                 output_path=shot_wav, ffmpeg=ffmpeg, ffprobe=ffprobe,
+                silent_duration_sec=float(shot_by_id[shot_id].get("estimated_seconds", 3.0)),
             )
             timeline_shots[shot_id] = assembled
             print(f"[ASSEMBLED] {shot_id}: {shot_wav}（{assembled['duration_sec']:.2f}s）")
