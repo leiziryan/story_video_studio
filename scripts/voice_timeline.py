@@ -17,19 +17,46 @@ def assemble_shot_audio(
     output_path: Path,
     ffmpeg: str | None = None,
     ffprobe: str | None = None,
+    silent_duration_sec: float = 0.0,
 ) -> dict[str, Any]:
-    """Concatenate one shot's event WAVs and configured pauses in event order."""
-    if not events:
-        raise ProjectError(f"分镜 {shot_id} 没有语音事件，当前版本要求每个分镜至少一个事件")
+    """Concatenate a shot's event WAVs and configured pauses in event order."""
     ffmpeg = ffmpeg or require_tool("ffmpeg")
     ffprobe = ffprobe or require_tool("ffprobe")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = output_path.with_name(f".{output_path.stem}.assemble-{os.getpid()}.wav")
+    temp_path.unlink(missing_ok=True)
+
+    if not events:
+        try:
+            duration = float(silent_duration_sec)
+        except (TypeError, ValueError) as exc:
+            raise ProjectError(f"静默分镜 {shot_id} 的 estimated_seconds 必须是数字") from exc
+        if not 0.1 <= duration <= 120:
+            raise ProjectError(f"静默分镜 {shot_id} 的 estimated_seconds 必须在 0.1 到 120 秒之间")
+        command = [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={duration:.6f}",
+            "-t", f"{duration:.6f}", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
+            str(temp_path),
+        ]
+        try:
+            run_command(command)
+            assembled_duration = probe_duration(temp_path, ffprobe)
+            os.replace(temp_path, output_path)
+        except Exception:
+            temp_path.unlink(missing_ok=True)
+            raise
+        return {
+            "shot_id": shot_id, "wav": str(output_path),
+            "duration_sec": round(assembled_duration, 6),
+            "silent": True, "events": [],
+        }
 
     input_args: list[str] = []
     filters: list[str] = []
     concat_labels: list[str] = []
     timeline_events: list[dict[str, Any]] = []
     cursor = 0.0
-
     for index, event in enumerate(events):
         event_id = str(event["id"])
         path = event_paths.get(event_id)
@@ -44,14 +71,12 @@ def assemble_shot_audio(
             f"asetpts=PTS-STARTPTS[{label}]"
         )
         concat_labels.append(f"[{label}]")
-
         start = cursor
         end = start + duration
         pause = float(event.get("pause_after_sec", 0.0))
         if not 0 <= pause <= 3:
             raise ProjectError(f"语音事件 {event_id}.pause_after_sec 必须在 0 到 3 秒之间")
-
-        record = {
+        timeline_events.append({
             "id": event_id,
             "type": str(event.get("type", "narration")),
             "speaker_id": str(event.get("speaker_id", "voice_narrator")),
@@ -63,10 +88,8 @@ def assemble_shot_audio(
             "end_sec": round(end, 6),
             "duration_sec": round(duration, 6),
             "pause_after_sec": round(pause, 6),
-        }
-        timeline_events.append(record)
+        })
         cursor = end
-
         if index < len(events) - 1 and pause > 0:
             silence_label = f"pause{index}"
             filters.append(
@@ -81,9 +104,6 @@ def assemble_shot_audio(
         + f"concat=n={len(concat_labels)}:v=0:a=1,"
         + "aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo[outa]"
     )
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = output_path.with_name(f".{output_path.stem}.assemble-{os.getpid()}.wav")
-    temp_path.unlink(missing_ok=True)
     command = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
         *input_args, "-filter_complex", ";".join(filters),
@@ -99,12 +119,10 @@ def assemble_shot_audio(
     except Exception:
         temp_path.unlink(missing_ok=True)
         raise
-
     return {
-        "shot_id": shot_id,
-        "wav": str(output_path),
+        "shot_id": shot_id, "wav": str(output_path),
         "duration_sec": round(assembled_duration, 6),
-        "events": timeline_events,
+        "silent": False, "events": timeline_events,
     }
 
 
