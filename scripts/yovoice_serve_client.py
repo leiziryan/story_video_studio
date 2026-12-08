@@ -255,8 +255,9 @@ def _normalise_job(payload: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
-def _fingerprint(text: str, model: str, voice_id: str, options: dict[str, Any], reference_text: str) -> str:
-    raw = json.dumps({"text": text, "model": model, "voice": voice_id, "options": options, "reference_text": reference_text}, ensure_ascii=False, sort_keys=True)
+def _fingerprint(payload: dict[str, Any]) -> str:
+    """Fingerprint the full Generation request so all supported voice controls invalidate cache."""
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -418,7 +419,7 @@ def generate_with_serve(
         else:
             print(f"[WARN] {shot_id}: 当前 serve OpenAPI 未声明 language 字段；忽略该参数。")
 
-    fingerprint = _fingerprint(text, model, voice_id, merged_options, reference_text if any(k in payload for k in ("referenceText", "referenceTranscript", "transcript")) else "")
+    fingerprint = _fingerprint(payload)
     jobs = state.setdefault("jobs", {})
     previous = jobs.get(shot_id, {}) if isinstance(jobs, dict) else {}
     if not force and isinstance(previous, dict) and previous.get("fingerprint") == fingerprint and previous.get("request_id"):
