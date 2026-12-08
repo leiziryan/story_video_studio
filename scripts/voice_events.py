@@ -146,6 +146,7 @@ def flatten_voice_events(
                 "type": event_type,
                 "speaker_id": speaker_id,
                 "speaker_name": str(speaker.get("name", speaker_id)),
+                "voice_description": str(speaker.get("voice_description", "")).strip(),
                 "text": text,
                 "pause_after_sec": pause,
                 "shot_id": shot_id,
