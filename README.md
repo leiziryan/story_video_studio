@@ -1,6 +1,6 @@
-# AI 故事阅读短视频平台 V7（混合图片 / Wan 视频 + YoVoice TTS）
+# AI 故事阅读短视频平台 V8（混合图片 / Wan 视频 + 多角色 YoVoice TTS）
 
-V7 在 V6 的无标点语义片段字幕和 YoVoice TTS 基础上，增加混合图片 / AI 视频生产：关键动作分镜使用 Wan 2.6 I2V Flash 无声视频，其余分镜继续使用静态图片 + OpenCV 运镜。所有镜头共用一份角色/场景连续性设定，最终仍由 FFmpeg 统一剪辑和混音。
+V8 在 V7 基础上增加多角色旁白/对白：一个视觉分镜可以包含多个有序语音事件，每个事件独立选择说话人和参考音色，分别生成原始 WAV，再按实际音频时长组装为分镜语音轨道。CLI 与 serve 两种 YoVoice 后端共享同一套任务清单和音色配置。
 
 V5 同时修正了 CosyVoice 3 参考文本在 HTTP 请求中的传递方式：YoVoice v0.9.7 的 `Generation` 请求 Schema 明确声明顶层 `referenceText` 字段。serve 模式应将参考音频对应的原文放在 `referenceText`，不能把它放入 `modelOptions.cosyvoice3.reference_text`。
 
@@ -8,47 +8,41 @@ V5 同时修正了 CosyVoice 3 参考文本在 HTTP 请求中的传递方式：Y
 
 ```text
 LLM 输出 story.json
-       │
-       ├── prepare_tts.py ──> build/tts_text/shot_001.txt ...
-       │                           │
-       │                           ▼
-       │                 generate_tts.py（唯一 TTS 入口）
-       │                           │
-       │                    tts.backend 选择后端
-       │                      ┌────┴────┐
-       │                      │         │
-       │                   CLI 模式   serve 模式
-       │                      │         │
-       │               yovoice generate  HTTP API
-       │                      │         │
-       │                      └────┬────┘
-       │                           ▼
-       │                 assets/voice/shot_001.wav ...
-       │                           │
-图片生成模型 ────────> assets/images/shot_001.png ...
-       │                           │
-       │                           ▼
-       │                 generate_video.py（仅 visual_mode=video）
-       │                 Wan 2.6 I2V Flash / audio=false
-       │                           │
-       │                           ▼
-       │                 assets/videos/shot_001.mp4 ...
-       │                           │
-       │                           ▼
-       │                 subtitle_builder.py
-       │                 标点切分 Segment + 时长估算
-       │                           │
-       │                           ▼
-       │                 build/subtitles.srt（无标点普通字幕）
-       │                           │
-静态图 ──> camera_motion.py / OpenCV ──┤
-Wan MP4 ──────────────────────────────┤
-       │                           ▼
-       └──────────────────> render.py + FFmpeg
-                              ├── xfade 转场
-                              ├── ASS / libass 字幕烧录
-                              ├── 旁白、背景音乐、音效混合
-                              └── final.mp4
+  ├── voice_cast：全片声音角色
+  └── shots[].voice_events：旁白/对白事件
+            │
+            ▼
+prepare_tts.py
+  └── build/tts_text/<event_id>.txt + tts_manifest
+            │
+            ▼
+generate_tts.py（统一入口）
+  ├── CLI：每个事件使用对应 --reference / --reference-text
+  └── serve：每个事件使用对应 voiceId / referenceText
+            │
+            ▼
+assets/voice_events/<event_id>.wav（原始事件音频）
+            │
+            ▼
+Voice Timeline + Shot Audio Assembler
+  ├── 按真实 WAV 时长计算起止时间
+  ├── 按 pause_after_sec 插入停顿
+  └── 输出 assets/voice/<shot_id>.wav
+      + build/voice_timeline.json
+            │
+图片生成 ──> assets/images/<shot_id>.png
+Wan I2V ───> assets/videos/<shot_id>.mp4（无音频）
+            │
+            ▼
+subtitle_builder.py
+  └── 使用事件级时间轴生成字幕
+            │
+            ▼
+render.py + FFmpeg
+  ├── 混合静态图 / Wan 视频和转场
+  ├── 烧录字幕
+  ├── 混合分镜语音、背景音乐和音效
+  └── final.mp4
 ```
 
 ## 2. 环境准备
@@ -87,13 +81,15 @@ story_video_mvp/
 ├── scripts/
 │   ├── common.py
 │   ├── camera_motion.py        # OpenCV 运镜
-│   ├── prepare_tts.py          # story.json -> 逐镜 TXT
+│   ├── prepare_tts.py          # story.json -> 逐语音事件 TXT / Manifest
 │   ├── yovoice_utils.py        # CLI 调用、日志、重试、临时文件
 │   ├── yovoice_serve_client.py # YoVoice serve HTTP 客户端
-│   ├── generate_tts.py         # 唯一 TTS 入口：按配置选择 CLI / serve
+│   ├── generate_tts.py         # 唯一 TTS 入口：事件级 CLI / serve 双后端
 │   ├── wan_video_client.py      # DashScope Wan 异步 HTTP 客户端
 │   ├── generate_video.py        # Wan 2.6 I2V Flash 视频生成入口
-│   ├── subtitle_builder.py     # narration -> 无标点语义片段 SRT
+│   ├── voice_events.py         # 多角色事件解析、校验与旧格式兼容
+│   ├── voice_timeline.py       # 分镜语音拼接与事件级时间轴
+│   ├── subtitle_builder.py     # voice_events -> 事件级 SRT
 │   ├── validate.py              # 图片/视频/音频素材校验
 │   ├── check_yovoice_serve.py  # serve 状态、模型和 API 检查
 │   └── render.py               # FFmpeg 视频/字幕/音频合成
@@ -120,24 +116,46 @@ story_video_mvp/
         └── final.mp4
 ```
 
-## 4. 一次性导出旁白 TXT
+## 4. 导出每条语音事件的 TTS 文本
 
 ```bash
 python scripts/prepare_tts.py projects/demo
 ```
 
-生成：
+新格式使用 `voice_events[].id` 作为语音文件关联键：
 
 ```text
-projects/demo/build/tts_text/
-├── shot_001.txt
-├── shot_002.txt
-└── ...
+projects/demo/
+├── build/tts_text/
+│   ├── voice_001_001.txt
+│   ├── voice_001_002.txt
+│   └── ...
+├── build/tts_manifest.csv
+└── build/tts_manifest.json
 ```
 
-`shot_id` 是整个流水线的关联键。TXT、WAV、对齐 JSON、图片全部使用同一个 ID。
+Manifest 会记录 shot_id、event_id、speaker_id、语音类型、文本、停顿和预期文件路径。旧版只有 `shots[].narration` 的项目会自动适配为一个旁白事件，ID 自动生成为 `<shot_id>_narration`。
 
-## 5. YoVoice + CosyVoice3 自动生成 WAV
+## 5. 多角色 YoVoice TTS（CLI / serve 双后端）
+
+统一入口：
+
+```bash
+python scripts/generate_tts.py projects/demo --all
+```
+
+每条事件先生成独立 WAV，保存在 `assets/voice_events/<event_id>.wav`；所有事件成功后，再按分镜顺序及 `pause_after_sec` 拼接为 `assets/voice/<shot_id>.wav`。实际 WAV 时长和事件起止时间保存在 `build/voice_timeline.json`。
+
+`tts.backend` 仅决定底层请求方式，不改变事件清单和输出结构：
+
+- `cli`：每个事件调用 `yovoice generate`，应用该 speaker 的 reference、reference_text 和 options。
+- `serve`：通过一个常驻 YoVoice 服务串行生成，参考音色上传后缓存 voiceId，每个事件通过 voiceId 选择说话人。
+- `--shot shot_003`：处理该分镜内的全部语音事件，并重新组装该分镜 WAV。
+- `--force`：重新生成选中分镜内全部事件；旧的最终分镜 WAV 只有在生成和组装都成功后才会被替换。
+- `--dry-run`：预览事件级调用计划，不推理、不拼接音频。
+
+
+### 5.1 render_config.json：说话人到参考音色的映射
 
 V5 只有一个正式 TTS 入口：
 
@@ -154,24 +172,41 @@ python scripts/generate_tts.py projects/demo --all
 
 ### 5.1 配置 `render_config.json`
 
-CLI 和 serve 共用基础 TTS 配置。以下示例选择 serve 后端：
+`voice_cast[].id` 与 `tts.voices` 的 key 对应。每个声音角色独立设置参考音频和准确参考原文；CLI 和 serve 共用这份映射。下面同时配置旁白、哥哥和弟弟：
 
 ```json
 "tts": {
   "backend": "serve",
   "cli_path": "yovoice",
   "model": "cosyvoice3-0.5b-q8",
-  "reference": "assets/reference/shy_girl.wav",
-  "reference_text": "欢迎来到空间站，系统已启动。",
   "options": {
     "speed": 1.0
   },
+  "voices": {
+    "voice_narrator": {
+      "reference": "assets/reference/narrator.wav",
+      "reference_text": "旁白参考音频的准确原文",
+      "options": { "speed": 1.0 }
+    },
+    "voice_brother": {
+      "reference": "assets/reference/brother.wav",
+      "reference_text": "哥哥参考音频的准确原文",
+      "options": { "speed": 0.96 }
+    },
+    "voice_younger": {
+      "reference": "assets/reference/younger.wav",
+      "reference_text": "弟弟参考音频的准确原文",
+      "options": { "speed": 1.02 }
+    }
+  },
   "text_dir": "build/tts_text",
+  "event_output_dir": "assets/voice_events",
   "output_dir": "assets/voice",
   "timeout_sec": 1800,
   "retries": 0,
   "data_dir": null,
   "by_shot": {},
+  "by_event": {},
   "serve": {
     "base_url": "http://127.0.0.1:8080",
     "token_env": "YOVOICE_API_TOKEN",
@@ -180,12 +215,16 @@ CLI 和 serve 共用基础 TTS 配置。以下示例选择 serve 后端：
     "queue_wait_timeout_sec": 1800,
     "poll_interval_sec": 3,
     "busy_retry_interval_sec": 3,
-    "reference_voice_name": "story-narrator",
-    "voice_id": null,
     "model_options_key": "cosyvoice3"
   }
 }
 ```
+
+切换为 CLI，只需将 `"backend": "cli"`。参考音频映射、事件 Manifest、原始事件 WAV、分镜合成结果和字幕时间轴均保持不变。
+
+`voices.<speaker_id>` 可设置 `reference`、`reference_text`、`voice`、`voice_description`、`language`、`options`；serve 还可设置 `serve.voice_id` 使用已存在的服务端音色。CosyVoice3 CLI 需要有效 reference；serve 可使用 reference 上传，也可复用 voice_id。
+
+参数覆盖顺序为：全局默认 → by_shot → voices.<speaker_id> → by_event.<event_id>。options 对象按 key 合并。这样可以统一控制角色音色，同时让某个镜头或某一句台词拥有独立语速参数。
 
 切换为 CLI 后端，只需要将：
 
@@ -304,7 +343,11 @@ python scripts/generate_tts.py projects/demo --all --dry-run
 - serve 后端会记录 `requestId`、任务状态与参数指纹；任务完成后下载 WAV，校验 RIFF/WAVE，再替换目标文件。
 - YoVoice 返回非零退出码、HTTP 错误、超时、输出文件缺失或 WAV 头无效时，标记该 shot 失败并保留日志。
 
-## 6. 无标点语义片段字幕
+### 5.2 参考音频与参考文本
+
+CLI 将角色配置映射为 `--reference` 和 `--reference-text`；serve 先调用 `POST /v1/voices` 上传参考音频并缓存返回的 voiceId，再将对应 referenceText 作为 Generation 顶层字段发送。服务端忙时按配置串行重试，不会并发上传/生成。
+
+## 6. 事件级字幕时间轴
 
 字幕只使用普通 SRT，不做逐字高亮，也不调用语音识别模型。
 
@@ -312,11 +355,11 @@ python scripts/generate_tts.py projects/demo --all --dry-run
 
     python scripts/subtitle_builder.py projects/demo
 
-生成文件为 projects/demo/build/subtitles.srt。每条字幕对应一个语义 Segment。默认在中文逗号、顿号、分号、冒号和句末标点处切分；切分后会移除全部标点，包括引号、括号、省略号和破折号。标点本身不会进入字幕画面，只用于辅助判断语义边界和停顿长短。
+生成文件为 `projects/demo/build/subtitles.srt`。新格式按每条 voice event 的真实 WAV 时长和 `start_sec` 定位字幕，再在事件内部按中文逗号、顿号、分号、冒号和句末标点切分。标点不进入画面，只用于辅助判断语义边界。没有事件时间轴时，旧版 narration 仍沿用按整镜 WAV 时长估算的兼容路径。
 
-过长片段会继续拆分，单条字幕最多显示两行。竖屏渲染强制底部居中（Alignment=2），默认字号为 36，并允许项目在 12–160 范围内自行设置、每行最多 12 个字符，并把底部边距限制在 40–180 像素。最重要的是，烧录 SRT 时会把实际视频分辨率作为 libass 的 PlayResX/PlayResY 脚本信息传入 force_style，避免 SRT 使用默认 384×288 画布而导致字号和边距按 6.67 倍缩放。显示时间使用分镜 WAV 实际时长按 Segment 字符数和标点停顿权重进行比例估算；每个分镜的起点会考虑 xfade 转场重叠。较短片段会在可读长度范围内合并，避免字幕一闪而过。
+过长片段会继续拆分，单条字幕最多显示两行。竖屏渲染强制底部居中（Alignment=2），默认字号为 36，并允许项目在 12–160 范围内自行设置、每行最多 12 个字符，并把底部边距限制在 40–180 像素。最重要的是，烧录 SRT 时会把实际视频分辨率作为 libass 的 PlayResX/PlayResY 脚本信息传入 force_style，避免 SRT 使用默认 384×288 画布而导致字号和边距按 6.67 倍缩放。事件内部的字幕时间仍根据文本长度和标点停顿权重估算，但事件的起点、终点来自实测 WAV；全片时间再叠加分镜起点，并考虑 xfade 转场重叠。较短片段会在可读长度范围内合并，避免字幕一闪而过。
 
-这种方式是轻量级的近似对齐，不会分析真实发音起止点。对普通故事旁白足够简单，也避免加载和运行 Qwen3-ASR。如果某句话朗读时有特别长或不规则的停顿，估算字幕可能与真实语音存在少量偏差。
+事件级方案不调用 ASR；事件之间的时间边界是实测音频时长，事件内部的词句边界仍是轻量级估算，不是逐字声学对齐。如果某句话朗读时有特别长或不规则的停顿，估算字幕可能与真实语音存在少量偏差。
 
 常用配置：
 
@@ -334,7 +377,8 @@ python scripts/generate_tts.py projects/demo --all --dry-run
       "alignment": 2,
       "margin_v": 100,
       "margin_l": 45,
-      "margin_r": 45
+      "margin_r": 45,
+      "show_speaker_name": false
     }
 
 alignment=2 表示底部居中。字幕烧录仍由 FFmpeg 的 subtitles（libass）滤镜完成，但项目不再生成带 Karaoke 标签的 ASS 文件。
@@ -482,7 +526,7 @@ V3 已有功能保持不变：
 
 - OpenCV：`zoom_in`、`zoom_out`、`pan_left/right/up/down`、`zoom_pan`；采用绝对时间采样、亚像素仿射变换、smootherstep 和超采样。
 - FFmpeg：`dissolve`、`wipeleft`、`slideleft`、`circleopen`、`pixelize`、`radial` 等 `xfade` 转场。
-- 音频：逐镜旁白、循环背景音乐、按 shot_id 和 offset_sec 定位的音效。
+- 音频：每镜合成的多角色语音轨道、循环背景音乐、按 shot_id 和 offset_sec 定位的音效。
 
 背景音乐 / 音效配置沿用 V3：
 
@@ -669,8 +713,8 @@ python scripts/generate_tts.py projects/demo --shot shot_001 --force
 客户端策略：
 
 - 已有且有效的 WAV 默认跳过；`--force` 才重做。
-- 上传的参考音色按参考音频文件 SHA-256 缓存，同一项目后续分镜复用 voice ID。
-- 每个 shot 一个 `requestId`；网络断开或脚本退出后再次执行，会尝试恢复同一 requestId 的任务状态。
+- 上传的参考音色按服务地址、参考音频路径和 SHA-256 缓存；所有事件均按 speaker_id 选择 voiceId。
+- 每个 voice event 一个 `requestId`；网络断开或脚本退出后再次执行，会尝试恢复同一事件的任务状态。
 - 服务繁忙（HTTP 409 busy）时按 `busy_retry_interval_sec` 等待，直到 `queue_wait_timeout_sec` 超时。
 - 任务运行期间按 `poll_interval_sec` 轮询；完成后从 `downloadPath` 下载 WAV，校验 RIFF/WAVE，再原子替换目标文件。
 - `--force` 会为新生成任务创建新 requestId；不要用旧 ID 修改参数，因为 API 会把不同参数的同 ID 请求视为冲突。
@@ -682,11 +726,11 @@ python scripts/generate_tts.py projects/demo --shot shot_001 --force
     python scripts/subtitle_builder.py projects/demo
     python scripts/render.py projects/demo
 
-字幕使用分镜旁白文本和实际 WAV 时长估算 Segment 时间，整个字幕流程不依赖 YoVoice 的转写命令或 Qwen3-ASR 模型。
+字幕优先读取 `build/voice_timeline.json`，按每条语音事件的真实 WAV 起止时间定位字幕；`subtitles.show_speaker_name=true` 时可给对白增加说话人名称。事件内部仍按语义和文本长度估算，无需 Qwen3-ASR。
 
 ### 13.7 端到端模拟 API 测试
 
-当前自动化测试使用本地模拟 HTTP 服务，覆盖认证、参考音色上传、异步任务提交 / 轮询、下载 WAV、参考文本参数传递、音色缓存及强制重做逻辑：
+当前自动化测试使用本地模拟 HTTP 服务，覆盖 CLI/serve 的角色配置、多个 voiceId 切换、参考音频缓存、异步任务提交/轮询/下载、事件音频拼接、静默镜头和事件级字幕定位：
 
 ```bash
 python -m unittest discover -s tests -v
