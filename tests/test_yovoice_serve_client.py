@@ -294,6 +294,35 @@ class YoVoiceServeClientTests(unittest.TestCase):
         self.assertEqual(self.server.requests[0]["voiceId"], "preconfigured-voice-id")
         self.assertEqual(self.server.requests[0]["referenceText"], "服务端已登记音色的参考原文")
 
+    def test_cosyvoice3_reference_text_wins_over_voice_description(self):
+        text_path = self.project / "build" / "tts_text" / "voice_style_conflict.txt"
+        text_path.write_text("轻轻地说话。", encoding="utf-8")
+        output = self.project / "assets" / "voice" / "voice_style_conflict.wav"
+        generate_with_serve(
+            project_dir=self.project,
+            shot={"id": "voice_style_conflict"},
+            text_path=text_path,
+            final_wav=output,
+            tts_cfg={
+                "model": "cosyvoice3-0.5b-q8",
+                "reference": "assets/reference/reference.wav",
+                "reference_text": "这是参考音频文本。",
+                "voice_description": "温柔、轻声、带有疑问语气",
+            },
+            serve_cfg={
+                "base_url": self.base_url,
+                "token_env": "TEST_YOVOICE_TOKEN",
+                "model_options_key": "cosyvoice3",
+                "poll_interval_sec": 1,
+            },
+        )
+        self.assertTrue(output.is_file())
+        request = self.server.requests[0]
+        self.assertEqual(request["referenceText"], "这是参考音频文本。")
+        self.assertNotIn("voiceDescription", request)
+        self.assertNotIn("voice_description", request)
+        self.assertNotIn("instruction", request)
+
 
 if __name__ == "__main__":
     unittest.main()
