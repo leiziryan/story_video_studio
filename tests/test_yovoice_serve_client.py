@@ -75,7 +75,7 @@ class FakeYoVoiceHandler(BaseHTTPRequestHandler):
         self.rfile.read(size)
         if path == "/v1/voices":
             self.server.voice_uploads += 1
-            self._json({"id": "voice-test"})
+            self._json({"id": f"voice-test-{self.server.voice_uploads}"})
         else:
             self._json({"error": {"code": "not_found"}}, 404)
 
@@ -166,7 +166,7 @@ class YoVoiceServeClientTests(unittest.TestCase):
         _, wav2 = self._run_shot("shot_002")
         self.assertTrue(wav1.is_file() and wav2.is_file())
         self.assertEqual(self.server.voice_uploads, 1)
-        self.assertEqual(self.server.requests[0]["voiceId"], "voice-test")
+        self.assertEqual(self.server.requests[0]["voiceId"], "voice-test-1")
         self.assertEqual(self.server.requests[0]["referenceText"], "这是参考音频文本。")
         self.assertEqual(self.server.requests[0]["modelOptions"], {"cosyvoice3": {"speed": 1.0}})
 
@@ -206,6 +206,46 @@ class YoVoiceServeClientTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((self.project / "assets" / "voice" / "shot_001.wav").is_file())
+
+    def test_two_reference_voices_switch_without_restarting_the_serve_client(self):
+        second_reference = self.project / "assets" / "reference" / "second.wav"
+        second_reference.write_bytes(self.server.wav_bytes + b"voice-two")
+        outputs = []
+        for event_id, speaker, reference, reference_text, text in [
+            ("voice_brother_001", "brother", self.reference, "哥哥参考原文", "小心一点！"),
+            ("voice_younger_001", "younger", second_reference, "弟弟参考原文", "等等我！"),
+        ]:
+            text_path = self.project / "build" / "tts_text" / f"{event_id}.txt"
+            text_path.write_text(text, encoding="utf-8")
+            output = self.project / "assets" / "voice" / f"{event_id}.wav"
+            generate_with_serve(
+                project_dir=self.project,
+                shot={"id": event_id},
+                text_path=text_path,
+                final_wav=output,
+                tts_cfg={
+                    "model": "cosyvoice3-0.5b-q8",
+                    "reference": str(reference),
+                    "reference_text": reference_text,
+                    "options": {"speed": 1.0},
+                },
+                serve_cfg={
+                    "base_url": self.base_url,
+                    "token_env": "TEST_YOVOICE_TOKEN",
+                    "model_options_key": "cosyvoice3",
+                    "reference_voice_name": speaker,
+                    "poll_interval_sec": 1,
+                },
+            )
+            outputs.append(output)
+
+        self.assertTrue(all(path.is_file() for path in outputs))
+        self.assertEqual(self.server.voice_uploads, 2)
+        self.assertEqual(self.server.requests[0]["voiceId"], "voice-test-1")
+        self.assertEqual(self.server.requests[1]["voiceId"], "voice-test-2")
+        self.assertEqual(self.server.requests[0]["referenceText"], "哥哥参考原文")
+        self.assertEqual(self.server.requests[1]["referenceText"], "弟弟参考原文")
+        self.assertEqual(self.server.requests[0]["modelId"], self.server.requests[1]["modelId"])
 
 
 if __name__ == "__main__":
