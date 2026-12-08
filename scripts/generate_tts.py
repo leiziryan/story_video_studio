@@ -233,9 +233,16 @@ def main() -> int:
         for event in selected_events:
             event_id = str(event["id"])
             text_path = text_dir / f"{event_id}.txt"
-            if not text_path.is_file():
-                text_path.parent.mkdir(parents=True, exist_ok=True)
-                text_path.write_text(str(event["text"]).strip() + "\n", encoding="utf-8")
+            text_path.parent.mkdir(parents=True, exist_ok=True)
+            # story.json is authoritative: refresh the build artifact before cache checks
+            # so edits to text never regenerate from a stale TXT file.
+            current_text = str(event["text"]).strip() + "\n"
+            try:
+                existing_text = text_path.read_text(encoding="utf-8-sig")
+            except OSError:
+                existing_text = ""
+            if existing_text != current_text:
+                text_path.write_text(current_text, encoding="utf-8")
             final_wav = event_dir / f"{event_id}.wav"
             event_paths[event_id] = final_wav
             try:
