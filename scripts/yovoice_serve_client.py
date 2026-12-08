@@ -330,9 +330,6 @@ def generate_with_serve(
     reference_path = Path(str(reference_value)).expanduser() if reference_value else None
     if reference_path and not reference_path.is_absolute():
         reference_path = (project_dir / reference_path).resolve()
-    if reference_path and not reference_path.is_file():
-        raise ProjectError(f"参考音频不存在：{reference_path}")
-
     reference_text = str(shot_cfg.get("reference_text", tts_cfg.get("reference_text", ""))).strip()
     name = str(serve_cfg.get("reference_voice_name", f"story-narrator-{project_dir.name}"))
     cache_key = ""
@@ -344,6 +341,8 @@ def generate_with_serve(
     voice_id = "" if raw_voice_id is None else str(raw_voice_id).strip()
     if voice_id.lower() in {"", "none", "null", "undefined"}:
         voice_id = ""
+    if reference_path and not reference_path.is_file() and not voice_id:
+        raise ProjectError(f"参考音频不存在：{reference_path}")
     state_path = project_dir / "build" / "yovoice_serve_state.json"
     state = _load_state(state_path)
     if not voice_id:
