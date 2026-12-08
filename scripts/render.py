@@ -14,6 +14,7 @@ from common import (
 )
 from camera_motion import CameraMotionError, render_motion_clip
 from subtitle_builder import build_srt
+from voice_timeline import read_voice_timeline
 
 ALLOWED_TRANSITIONS = {
     "fade", "fadeblack", "fadewhite", "dissolve",
@@ -495,8 +496,8 @@ def main() -> int:
             voice_path = find_voice(project_dir, shot_id)
             if voice_path is None:
                 raise ProjectError(f"缺少分镜旁白：assets/voice/{shot_id}.wav（支持常见音频格式）")
-            if not str(shot.get("narration", "")).strip():
-                raise ProjectError(f"分镜 {shot_id} 缺少 narration")
+            if "voice_events" not in shot and not str(shot.get("narration", "")).strip():
+                raise ProjectError(f"分镜 {shot_id} 缺少 voice_events 或兼容旧版 narration")
             image_paths.append(image_path)
             video_paths.append(video_path)
             visual_modes.append(visual_mode)
@@ -555,8 +556,10 @@ def main() -> int:
             srt_rel = str(subtitle_config.get("output_srt", "build/subtitles.srt"))
             srt_path = (project_dir / srt_rel).resolve()
             srt_path.parent.mkdir(parents=True, exist_ok=True)
+            voice_timeline_data = read_voice_timeline(build_dir / "voice_timeline.json")
             srt_text = build_srt(
-                shots, shot_starts, dict(zip(shot_ids, voice_durations)), subtitle_config
+                shots, shot_starts, dict(zip(shot_ids, voice_durations)),
+                subtitle_config, voice_timeline_data,
             )
             srt_path.write_text(srt_text, encoding="utf-8-sig")
             subtitle_path = srt_path
