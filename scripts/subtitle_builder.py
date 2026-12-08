@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from common import ProjectError, find_voice, get_project_files, probe_duration, require_tool
+from voice_timeline import read_voice_timeline
 
 SEGMENT_BREAKS = set("，、,；;。！？!?：:")
 PAUSE_SECONDS = {
@@ -154,6 +155,7 @@ def build_srt(
     shot_starts: dict[str, float],
     voice_durations: dict[str, float],
     subtitle_config: dict[str, Any],
+    voice_timeline: dict[str, dict[str, Any]] | None = None,
 ) -> str:
     """Create plain SRT cues with punctuation-aware proportional timing estimates."""
     configured_max_chars = int(subtitle_config.get("max_chars_per_line", 12))
@@ -166,20 +168,57 @@ def build_srt(
     cue_index = 1
     for shot in shots:
         shot_id = str(shot["id"])
+        shot_start = float(shot_starts[shot_id])
+        event_shot = (voice_timeline or {}).get(shot_id, {})
+        timed_events = event_shot.get("events", []) if isinstance(event_shot, dict) else []
+
+        # New schema: align subtitles to each generated voice event's measured WAV duration.
+        if isinstance(timed_events, list) and timed_events:
+            for event in timed_events:
+                source_text = str(event.get("subtitle_text") or event.get("text", "")).strip()
+                event_duration = float(event.get("duration_sec", 0))
+                if not source_text or event_duration <= 0:
+                    continue
+                if bool(subtitle_config.get("show_speaker_name", False)) and event.get("type") == "dialogue":
+                    source_text = f"{event.get('speaker_name', '')}： {source_text}".strip()
+                segments = _extract_semantic_segments(source_text, max_chars)
+                segments = _merge_too_short_segments(segments, event_duration, max_chars * 2)
+                if not segments:
+                    continue
+                weights = [segment_weight(text, pause) for text, pause in segments]
+                total_weight = sum(weights)
+                elapsed_weight = 0.0
+                event_start = shot_start + float(event.get("start_sec", 0))
+                for (segment, _pause), weight in zip(segments, weights):
+                    local_start = event_duration * elapsed_weight / total_weight
+                    elapsed_weight += weight
+                    local_end = event_duration * elapsed_weight / total_weight
+                    display_text = clean_subtitle_text(segment)
+                    if not display_text:
+                        continue
+                    lines = _wrap_segment(display_text, max_chars)
+                    if len(lines) > 2:
+                        lines = [lines[0], "".join(lines[1:])]
+                    rendered_lines = "\n".join(lines)
+                    entries.append(
+                        f"{cue_index}\n{srt_timestamp(event_start + local_start)} --> "
+                        f"{srt_timestamp(event_start + local_end)}\n{rendered_lines}"
+                    )
+                    cue_index += 1
+            continue
+
+        # Legacy schema: retain the old narration-to-shot-duration approximation.
         source_text = str(shot.get("subtitle_text", shot.get("narration", ""))).strip()
         duration = float(voice_durations[shot_id])
         if duration <= 0:
-            raise ProjectError(f"分镜 {shot_id} 的旁白时长必须大于 0")
+            raise ProjectError(f"分镜 {shot_id} 的语音时长必须大于 0")
         segments = _extract_semantic_segments(source_text, max_chars)
         segments = _merge_too_short_segments(segments, duration, max_chars * 2)
         if not segments:
             continue
-
         weights = [segment_weight(text, pause) for text, pause in segments]
         total_weight = sum(weights)
         elapsed_weight = 0.0
-        shot_start = float(shot_starts[shot_id])
-
         for (segment, _pause), weight in zip(segments, weights):
             local_start = duration * elapsed_weight / total_weight
             elapsed_weight += weight
@@ -219,6 +258,7 @@ def main() -> int:
         ffprobe = require_tool("ffprobe")
         voice_durations: dict[str, float] = {}
         shot_ids: list[str] = []
+        voice_timeline_data = read_voice_timeline(project_dir / "build" / "voice_timeline.json")
         transitions = [
             get_transition_for_shot(shots[index], config.get("transitions", {}))
             for index in range(1, len(shots))
@@ -247,7 +287,7 @@ def main() -> int:
             if index < len(shots) - 1:
                 cursor += shot_durations[index] - transitions[index][1]
 
-        srt_text = build_srt(shots, shot_starts, voice_durations, subtitle_cfg)
+        srt_text = build_srt(shots, shot_starts, voice_durations, subtitle_cfg, voice_timeline_data)
         srt_path = project_dir / str(subtitle_cfg.get("output_srt", "build/subtitles.srt"))
         srt_path.parent.mkdir(parents=True, exist_ok=True)
         srt_path.write_text(srt_text, encoding="utf-8-sig")
