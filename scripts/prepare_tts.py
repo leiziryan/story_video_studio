@@ -56,8 +56,9 @@ def main() -> int:
             }})
             combined.append(f"[{event['shot_id']} / {event_id} / {event['speaker_name']}]\n{event['text']}")
 
+        fieldnames = ["shot_id", "shot_no", "event_id", "sequence_in_shot", "event_type", "speaker_id", "speaker_name", "text", "text_file", "expected_event_wav", "expected_shot_wav", "pause_after_sec"]
         with manifest_path.open("w", encoding="utf-8-sig", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(rows[0].keys()))
+            writer = csv.DictWriter(stream, fieldnames=fieldnames)
             writer.writeheader()
             writer.writerows(rows)
         manifest_json_path.write_text(
