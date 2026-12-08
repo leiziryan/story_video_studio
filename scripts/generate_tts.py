@@ -1,83 +1,160 @@
 #!/usr/bin/env python3
-"""Generate per-shot WAV files with YoVoice CLI."""
+"""Generate per-event speech with YoVoice CLI or persistent serve backend."""
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
-from common import ProjectError, get_project_files
+from common import ProjectError, get_project_files, require_tool
+from voice_events import flatten_voice_events
+from voice_timeline import assemble_shot_audio, read_voice_timeline, write_voice_timeline
 from yovoice_serve_client import generate_with_serve
 from yovoice_utils import (
     build_common_data_args, cli_option_value, commit_output, resolve_cli,
-    resolve_project_path, run_yovoice, select_shots, temp_output_path, validate_shots,
+    resolve_project_path, run_yovoice, temp_output_path,
 )
+
+
+def resolve_event_tts_config(
+    tts_cfg: dict[str, Any], event: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Merge global defaults, legacy shot overrides, voice profile and event override."""
+    speaker_id = str(event["speaker_id"])
+    shot_id = str(event["shot_id"])
+    event_id = str(event["id"])
+    reserved = {"voices", "by_shot", "by_event", "serve", "backend", "text_dir", "output_dir"}
+    merged = {key: value for key, value in tts_cfg.items() if key not in reserved}
+
+    by_shot = tts_cfg.get("by_shot", {})
+    shot_cfg = by_shot.get(shot_id, {}) if isinstance(by_shot, dict) else {}
+    if not isinstance(shot_cfg, dict):
+        raise ProjectError(f"tts.by_shot.{shot_id} 必须是对象")
+
+    voices = tts_cfg.get("voices", {})
+    if voices is not None and not isinstance(voices, dict):
+        raise ProjectError("tts.voices 必须是按 speaker_id 索引的对象")
+    voice_cfg = voices.get(speaker_id, {}) if isinstance(voices, dict) else {}
+    if not isinstance(voice_cfg, dict):
+        raise ProjectError(f"tts.voices.{speaker_id} 必须是对象")
+
+    by_event = tts_cfg.get("by_event", {})
+    event_cfg = by_event.get(event_id, {}) if isinstance(by_event, dict) else {}
+    if not isinstance(event_cfg, dict):
+        raise ProjectError(f"tts.by_event.{event_id} 必须是对象")
+
+    global_options = tts_cfg.get("options", {})
+    if not isinstance(global_options, dict):
+        raise ProjectError("tts.options 必须是对象")
+    merged.update(shot_cfg)
+    merged.update({key: value for key, value in voice_cfg.items() if key not in {"serve", "options"}})
+    merged.update({key: value for key, value in event_cfg.items() if key not in {"serve", "options"}})
+
+    options: dict[str, Any] = dict(global_options)
+    for config in (shot_cfg, voice_cfg, event_cfg):
+        overrides = config.get("options", {})
+        if overrides and not isinstance(overrides, dict):
+            raise ProjectError("TTS options 覆盖值必须是 JSON 对象")
+        if isinstance(overrides, dict):
+            options.update(overrides)
+    merged["options"] = options
+
+    serve_cfg = dict(tts_cfg.get("serve", {}) or {})
+    if not isinstance(tts_cfg.get("serve", {}), dict):
+        raise ProjectError("tts.serve 必须是对象")
+    for config in (shot_cfg, voice_cfg, event_cfg):
+        override = config.get("serve", {})
+        if override:
+            if not isinstance(override, dict):
+                raise ProjectError("TTS serve 覆盖配置必须是 JSON 对象")
+            serve_cfg.update(override)
+    if voice_cfg.get("voice_id") is not None:
+        serve_cfg["voice_id"] = voice_cfg["voice_id"]
+    serve_cfg.setdefault("reference_voice_name", f"{speaker_id}-{event_id}")
+    serve_cfg["reference_voice_name"] = f"{speaker_id}"
+    merged["serve"] = serve_cfg
+    return merged, serve_cfg
 
 
 def build_command(
     cli: str, project_dir: Path, text_path: Path, temp_wav: Path,
-    cfg: dict[str, Any], shot_cfg: dict[str, Any],
+    cfg: dict[str, Any],
 ) -> list[str]:
-    merged = dict(cfg)
-    merged.update(shot_cfg)
-    # Per-shot option keys override matching global options without dropping the rest.
-    global_options = cfg.get("options", {}) if isinstance(cfg.get("options", {}), dict) else {}
-    shot_options = shot_cfg.get("options", {}) if isinstance(shot_cfg.get("options", {}), dict) else {}
-    merged["options"] = {**global_options, **shot_options}
-    model = str(merged.get("model", "")).strip()
+    model = str(cfg.get("model", "")).strip()
     if not model:
         raise ProjectError("tts.model 未配置，例如 cosyvoice3-0.5b-q8")
     command = [cli, "generate", "--model", model, "--text-file", str(text_path.resolve())]
-    reference = resolve_project_path(project_dir, merged.get("reference"), required=False)
+    reference = resolve_project_path(project_dir, cfg.get("reference"), required=False)
     if reference:
         if not reference.is_file():
             raise ProjectError(f"TTS 参考音频不存在：{reference}")
         command.extend(["--reference", str(reference)])
     elif model.startswith("cosyvoice3"):
-        raise ProjectError(f"CosyVoice3 要求配置 tts.reference：分镜 {shot_cfg.get('id', '')}")
-    reference_text = str(merged.get("reference_text", "")).strip()
+        raise ProjectError(f"CosyVoice3 要求为声音角色 {cfg.get('_speaker_id', '')} 配置 tts.voices.<speaker_id>.reference")
+    reference_text = str(cfg.get("reference_text", "")).strip()
     if reference_text:
         command.extend(["--reference-text", reference_text])
-    voice = str(merged.get("voice", "")).strip()
-    if voice:
-        command.extend(["--voice", voice])
-    voice_description = str(merged.get("voice_description", "")).strip()
-    if voice_description:
-        command.extend(["--voice-description", voice_description])
-    language = str(merged.get("language", "")).strip()
-    if language:
-        command.extend(["--language", language])
-    options = merged.get("options", {})
+    for key in ("voice", "voice_description", "language"):
+        value = str(cfg.get(key, "")).strip()
+        if value:
+            flag = "--" + key.replace("_", "-")
+            command.extend([flag, value])
+    options = cfg.get("options", {})
     if not isinstance(options, dict):
-        raise ProjectError("tts.options 必须是 JSON 对象，例如 {\"speed\": 1.0}")
+        raise ProjectError("TTS options 必须是 JSON 对象")
     for key, value in options.items():
         command.extend(["--option", f"{key}={cli_option_value(value)}"])
-    extra_args = merged.get("extra_args", [])
+    extra_args = cfg.get("extra_args", [])
     if not isinstance(extra_args, list) or not all(isinstance(x, (str, int, float)) for x in extra_args):
         raise ProjectError("tts.extra_args 必须是字符串/数字数组")
-    command.extend(str(x) for x in extra_args)
+    command.extend(str(value) for value in extra_args)
     command.extend(["--output", str(temp_wav.resolve())])
-    command.extend(build_common_data_args(merged.get("data_dir")))
+    command.extend(build_common_data_args(cfg.get("data_dir")))
     return command
 
 
+def valid_wav(path: Path) -> bool:
+    try:
+        if path.stat().st_size <= 44:
+            return False
+        with path.open("rb") as stream:
+            header = stream.read(12)
+        return header[:4] == b"RIFF" and header[8:12] == b"WAVE"
+    except OSError:
+        return False
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="使用 YoVoice CLI 为单个或全部分镜生成 WAV")
+    parser = argparse.ArgumentParser(description="使用 YoVoice CLI/serve 为每条旁白和对白事件生成 WAV")
     parser.add_argument("project_dir", type=Path)
     selector = parser.add_mutually_exclusive_group(required=True)
     selector.add_argument("--shot", help="只处理一个分镜，例如 shot_001")
     selector.add_argument("--all", action="store_true", help="处理全部分镜")
-    parser.add_argument("--force", action="store_true", help="重新生成；成功后才替换已有 WAV")
-    parser.add_argument("--fail-fast", action="store_true", help="批量遇到错误时立即停止")
-    parser.add_argument("--dry-run", action="store_true", help="只打印命令，不实际调用 YoVoice")
+    parser.add_argument("--force", action="store_true", help="重新生成选中分镜的所有语音事件")
+    parser.add_argument("--fail-fast", action="store_true", help="遇到错误立即停止")
+    parser.add_argument("--dry-run", action="store_true", help="只打印生成计划")
     args = parser.parse_args()
 
     project_dir = args.project_dir.resolve()
     try:
         story, config = get_project_files(project_dir)
-        shots = validate_shots(story)
-        selected = select_shots(shots, args.shot, args.all)
+        shots = story.get("shots")
+        if not isinstance(shots, list) or not shots:
+            raise ProjectError("story.json 中 shots 必须是非空数组")
+        all_events = flatten_voice_events(story)
+        if args.shot:
+            shot_ids = {str(shot["id"]) for shot in shots if str(shot.get("id")) == args.shot}
+            if not shot_ids:
+                raise ProjectError(f"story.json 中不存在分镜：{args.shot}")
+        else:
+            shot_ids = {str(shot["id"]) for shot in shots}
+        selected_events = [event for event in all_events if event["shot_id"] in shot_ids]
+        if not selected_events:
+            raise ProjectError("选中的分镜没有可生成的 voice_events")
+
         tts_cfg = config.get("tts", {})
         if not isinstance(tts_cfg, dict):
             raise ProjectError("render_config.json 的 tts 必须是对象")
@@ -85,92 +162,116 @@ def main() -> int:
         if backend not in {"cli", "serve"}:
             raise ProjectError("tts.backend 仅支持 cli 或 serve")
         cli = resolve_cli(str(tts_cfg.get("cli_path", "yovoice"))) if backend == "cli" else ""
-        serve_cfg = tts_cfg.get("serve", {})
-        if backend == "serve" and not isinstance(serve_cfg, dict):
-            raise ProjectError("tts.serve 必须是 JSON 对象")
-        text_dir_value = str(tts_cfg.get("text_dir", "build/tts_text"))
-        output_dir_value = str(tts_cfg.get("output_dir", "assets/voice"))
-        text_dir = resolve_project_path(project_dir, text_dir_value)
-        output_dir = resolve_project_path(project_dir, output_dir_value)
-        assert text_dir is not None and output_dir is not None
+        text_dir = resolve_project_path(project_dir, str(tts_cfg.get("text_dir", "build/tts_text")))
+        event_dir = resolve_project_path(project_dir, str(tts_cfg.get("event_output_dir", "assets/voice_events")))
+        shot_output_dir = resolve_project_path(project_dir, str(tts_cfg.get("output_dir", "assets/voice")))
+        assert text_dir and event_dir and shot_output_dir
+        logs_dir = project_dir / "build" / "logs" / "tts"
         timeout_sec = float(tts_cfg.get("timeout_sec", 1800))
         retries = int(tts_cfg.get("retries", 0))
-        logs_dir = project_dir / "build" / "logs" / "tts"
         success = skipped = failed = 0
+        event_paths: dict[str, Path] = {}
 
-        for shot in selected:
-            shot_id = str(shot["id"])
-            text_path = text_dir / f"{shot_id}.txt"
-            final_wav = output_dir / f"{shot_id}.wav"
+        for event in selected_events:
+            event_id = str(event["id"])
+            text_path = text_dir / f"{event_id}.txt"
             if not text_path.is_file():
-                print(f"[FAIL] {shot_id}: 找不到旁白 TXT：{text_path}")
+                text_path.parent.mkdir(parents=True, exist_ok=True)
+                text_path.write_text(str(event["text"]).strip() + "\n", encoding="utf-8")
+            final_wav = event_dir / f"{event_id}.wav"
+            event_paths[event_id] = final_wav
+            if valid_wav(final_wav) and not args.force:
+                print(f"[SKIP] {event_id} ({event['speaker_name']}): WAV 已存在")
+                skipped += 1
+                continue
+            if final_wav.exists() and not valid_wav(final_wav) and not args.force:
+                print(f"[FAIL] {event_id}: 已有 WAV 无效，确认后使用 --force", file=sys.stderr)
                 failed += 1
                 if args.fail_fast:
                     break
                 continue
-            if final_wav.exists() and not args.force:
-                try:
-                    with final_wav.open("rb") as stream:
-                        header = stream.read(12)
-                    valid_existing = final_wav.stat().st_size > 44 and header[:4] == b"RIFF" and header[8:12] == b"WAVE"
-                except OSError:
-                    valid_existing = False
-                if valid_existing:
-                    print(f"[SKIP] {shot_id}: WAV 已存在，跳过（需要重做时使用 --force）")
-                    skipped += 1
-                else:
-                    print(f"[FAIL] {shot_id}: 已有 WAV 文件无效；确认后使用 --force 重新生成", file=sys.stderr)
-                    failed += 1
-                continue
-            shot_cfg = tts_cfg.get("by_shot", {}).get(shot_id, {}) if isinstance(tts_cfg.get("by_shot", {}), dict) else {}
-            if not isinstance(shot_cfg, dict):
-                raise ProjectError(f"tts.by_shot.{shot_id} 必须是对象")
-            if backend == "serve":
-                try:
-                    request_id, elapsed = generate_with_serve(
-                        project_dir=project_dir, shot=shot, text_path=text_path,
-                        final_wav=final_wav, tts_cfg=tts_cfg,
-                        serve_cfg=serve_cfg, force=args.force, dry_run=args.dry_run,
-                    )
-                    if args.dry_run:
-                        print(f"[DRY-RUN] {shot_id}: {request_id}")
-                    else:
-                        print(f"[OK] {shot_id}: {final_wav}（serve requestId={request_id}，{elapsed:.1f}s）")
-                    success += 1
-                except ProjectError as exc:
-                    print(f"[FAIL] {shot_id}: {exc}", file=sys.stderr)
-                    failed += 1
-                    if args.fail_fast:
-                        break
-                continue
 
-            temp_wav = temp_output_path(final_wav)
-            temp_wav.unlink(missing_ok=True)
-            command = build_command(cli, project_dir, text_path, temp_wav, tts_cfg, shot_cfg)
-            if args.dry_run:
-                print("[DRY-RUN] " + " ".join(repr(x) for x in command))
-                success += 1
-                continue
             try:
-                result = run_yovoice(
-                    command, timeout_sec=timeout_sec, retries=retries,
-                    log_path=logs_dir / f"{shot_id}.log", expected_output=temp_wav,
-                    output_is_json=False,
-                )
-                commit_output(temp_wav, final_wav)
-                print(f"[OK] {shot_id}: {final_wav}（{result['elapsed_sec']:.1f}s）")
+                event_cfg, serve_cfg = resolve_event_tts_config(tts_cfg, event)
+                event_cfg["_speaker_id"] = event["speaker_id"]
+                if args.dry_run:
+                    if backend == "cli":
+                        command = build_command(cli, project_dir, text_path, final_wav, event_cfg)
+                        print("[DRY-RUN] " + " ".join(repr(part) for part in command))
+                    else:
+                        print(
+                            f"[DRY-RUN] serve event={event_id} speaker={event['speaker_id']} "
+                            f"model={event_cfg.get('model')} reference={event_cfg.get('reference') or serve_cfg.get('voice_id')}"
+                        )
+                    success += 1
+                    continue
+
+                if backend == "serve":
+                    request_id, elapsed = generate_with_serve(
+                        project_dir=project_dir,
+                        shot={"id": event_id},
+                        text_path=text_path,
+                        final_wav=final_wav,
+                        tts_cfg=event_cfg,
+                        serve_cfg=serve_cfg,
+                        force=args.force,
+                    )
+                else:
+                    temp_wav = temp_output_path(final_wav)
+                    temp_wav.unlink(missing_ok=True)
+                    command = build_command(cli, project_dir, text_path, temp_wav, event_cfg)
+                    result = run_yovoice(
+                        command, timeout_sec=timeout_sec, retries=retries,
+                        log_path=logs_dir / f"{event_id}.log",
+                        expected_output=temp_wav, output_is_json=False,
+                    )
+                    commit_output(temp_wav, final_wav)
+                    elapsed = float(result["elapsed_sec"])
+                    request_id = ""
+                print(f"[OK] {event_id} ({event['speaker_name']}): {final_wav}（{elapsed:.1f}s）")
                 success += 1
             except ProjectError as exc:
-                temp_wav.unlink(missing_ok=True)
-                print(f"[FAIL] {shot_id}: {exc}", file=sys.stderr)
+                print(f"[FAIL] {event_id}: {exc}", file=sys.stderr)
                 failed += 1
                 if args.fail_fast:
                     break
 
-        print(f"\nTTS 完成：成功/待执行 {success}，跳过 {skipped}，失败 {failed}")
-        print(f"日志目录：{logs_dir}")
-        return 1 if failed else 0
-    except (ProjectError, ValueError, TypeError, KeyError) as exc:
+        if args.dry_run:
+            print(f"\nTTS 计划：{success} 条，跳过 {skipped}，失败 {failed}；后端={backend}")
+            return 1 if failed else 0
+
+        if failed:
+            print(f"\nTTS 事件生成失败：成功 {success}，跳过 {skipped}，失败 {failed}。未覆盖对应旧分镜 WAV。")
+            return 1
+
+        # Rebuild only selected shots after every event for that shot is available.
+        timeline_path = project_dir / "build" / "voice_timeline.json"
+        timeline_shots = read_voice_timeline(timeline_path)
+        ffmpeg = require_tool("ffmpeg")
+        ffprobe = require_tool("ffprobe")
+        events_by_shot: dict[str, list[dict[str, Any]]] = {}
+        for event in selected_events:
+            events_by_shot.setdefault(str(event["shot_id"]), []).append(event)
+        for shot_id, events in events_by_shot.items():
+            paths = {
+                str(event["id"]): event_dir / f"{event['id']}.wav"
+                for event in events
+            }
+            if not all(valid_wav(path) for path in paths.values()):
+                raise ProjectError(f"分镜 {shot_id} 的部分语音事件尚未生成，无法组装")
+            shot_wav = shot_output_dir / f"{shot_id}.wav"
+            assembled = assemble_shot_audio(
+                shot_id=shot_id, events=events, event_paths=paths,
+                output_path=shot_wav, ffmpeg=ffmpeg, ffprobe=ffprobe,
+            )
+            timeline_shots[shot_id] = assembled
+            print(f"[ASSEMBLED] {shot_id}: {shot_wav}（{assembled['duration_sec']:.2f}s）")
+
+        write_voice_timeline(timeline_path, timeline_shots)
+        print(f"\nTTS 完成：成功 {success}，跳过 {skipped}，失败 {failed}")
+        print(f"音频时间轴：{timeline_path}")
+        return 0
+    except (ProjectError, ValueError, TypeError, KeyError, OSError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
 
