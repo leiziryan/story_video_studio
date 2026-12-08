@@ -48,6 +48,8 @@ def get_voice_cast(story: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "name": "旁白",
             "voice_description": "",
         }
+    if not any(item.get("type") == "narrator" for item in cast.values()):
+        raise ProjectError("voice_cast 必须至少包含一个 type=narrator 的声音角色")
     return cast
 
 
