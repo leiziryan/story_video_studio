@@ -32,6 +32,149 @@ TRANSITIONS = {
 }
 MOTIONS = {"none", "zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "zoom_pan"}
 
+CONTINUITY_RELATIONS = {
+    "establishing", "continuous_action", "match_cut",
+    "reaction_cut", "time_jump", "location_change",
+}
+
+
+def validate_story_continuity(story: dict, shots: list[dict]) -> None:
+    """Validate story schema 3.1's text-state contract; keep 3.0 compatible."""
+    if str(story.get("schema_version", "")) != "3.1":
+        return
+
+    scenes = story.get("scenes")
+    if not isinstance(scenes, list) or not scenes:
+        raise ProjectError("schema 3.1 的 scenes 必须是非空数组")
+    scene_ids: set[str] = set()
+    for index, scene in enumerate(scenes, start=1):
+        if not isinstance(scene, dict):
+            raise ProjectError(f"第 {index} 个 scene 必须是 JSON 对象")
+        scene_id = str(scene.get("id", "")).strip()
+        if not scene_id:
+            raise ProjectError(f"第 {index} 个 scene 缺少 id")
+        if scene_id in scene_ids:
+            raise ProjectError(f"Scene ID 重复：{scene_id}")
+        scene_ids.add(scene_id)
+
+    shot_ids = [str(shot.get("id", "")).strip() for shot in shots]
+    if any(not shot_id for shot_id in shot_ids):
+        raise ProjectError("schema 3.1 的每个 shot 都必须有非空 id")
+    if len(set(shot_ids)) != len(shot_ids):
+        raise ProjectError("schema 3.1 的 shot ID 不得重复")
+
+    def validate_state(state: object, label: str, shot_id: str) -> None:
+        if not isinstance(state, dict):
+            raise ProjectError(f"分镜 {shot_id} 的 continuity.{label} 必须是对象")
+        if not isinstance(state.get("characters"), list):
+            raise ProjectError(f"分镜 {shot_id} 的 continuity.{label}.characters 必须是数组")
+        if not isinstance(state.get("props"), list):
+            raise ProjectError(f"分镜 {shot_id} 的 continuity.{label}.props 必须是数组")
+        if not isinstance(state.get("environment"), str) or not state["environment"].strip():
+            raise ProjectError(f"分镜 {shot_id} 的 continuity.{label}.environment 必须是非空字符串")
+
+    for index, shot in enumerate(shots):
+        shot_id = shot_ids[index]
+        scene_id = str(shot.get("scene_id", "")).strip()
+        if scene_id not in scene_ids:
+            raise ProjectError(f"分镜 {shot_id} 引用了不存在的 scene_id：{scene_id}")
+
+        continuity = shot.get("continuity")
+        if not isinstance(continuity, dict):
+            raise ProjectError(f"schema 3.1 的分镜 {shot_id} 必须包含 continuity 对象")
+        expected_previous = None if index == 0 else shot_ids[index - 1]
+        if continuity.get("from_shot_id") != expected_previous:
+            raise ProjectError(
+                f"分镜 {shot_id}.continuity.from_shot_id 必须为紧邻上一镜 {expected_previous!r}"
+            )
+
+        relation = str(continuity.get("relation", ""))
+        if relation not in CONTINUITY_RELATIONS:
+            raise ProjectError(f"分镜 {shot_id}.continuity.relation 不支持：{relation}")
+        if index == 0 and relation != "establishing":
+            raise ProjectError("第一镜 continuity.relation 必须为 establishing")
+
+        if index > 0:
+            previous_scene_id = str(shots[index - 1].get("scene_id", "")).strip()
+            scene_changed = scene_id != previous_scene_id
+            if relation == "continuous_action" and scene_changed:
+                raise ProjectError(f"分镜 {shot_id} 为 continuous_action，但 scene_id 与上一镜不同")
+            if relation == "location_change" and not scene_changed:
+                raise ProjectError(f"分镜 {shot_id} 为 location_change，但 scene_id 没有变化")
+            if scene_changed and relation not in {"location_change", "time_jump", "match_cut"}:
+                raise ProjectError(
+                    f"分镜 {shot_id} 切换了 scene_id，relation 应明确标注 location_change、time_jump 或 match_cut"
+                )
+
+        context_ids = continuity.get("context_shot_ids", [])
+        if not isinstance(context_ids, list):
+            raise ProjectError(f"分镜 {shot_id}.continuity.context_shot_ids 必须是数组")
+        prior_ids = set(shot_ids[:index])
+        for context_id in context_ids:
+            if not isinstance(context_id, str) or context_id not in prior_ids:
+                raise ProjectError(
+                    f"分镜 {shot_id}.context_shot_ids 只能引用前序镜头，非法引用：{context_id}"
+                )
+
+        must_match = continuity.get("must_match")
+        if not isinstance(must_match, list) or any(not isinstance(item, str) or not item.strip() for item in must_match):
+            raise ProjectError(f"分镜 {shot_id}.continuity.must_match 必须是字符串数组")
+        if not str(continuity.get("camera_axis", "")).strip():
+            raise ProjectError(f"分镜 {shot_id}.continuity.camera_axis 不能为空")
+        if not isinstance(continuity.get("screen_direction"), str):
+            raise ProjectError(f"分镜 {shot_id}.continuity.screen_direction 必须是字符串")
+        if "image_reference_strategy" in continuity or "reference_shot_ids" in continuity:
+            raise ProjectError(
+                f"分镜 {shot_id} 使用了已移除的图片引用字段；3.1 使用文本状态，不读取历史图片"
+            )
+        priority = shot.get("video_priority", "optional")
+        if priority not in {"must", "should", "optional", "none"}:
+            raise ProjectError(f"分镜 {shot_id}.video_priority 不支持：{priority}")
+        if not str(shot.get("image_prompt", "")).strip():
+            raise ProjectError(f"分镜 {shot_id} 缺少 image_prompt")
+
+        visual_mode = str(shot.get("visual_mode", "image")).lower()
+        if visual_mode == "image":
+            validate_state(continuity.get("frame_state"), "frame_state", shot_id)
+            forbidden = {"start_state", "end_state", "wan_start_frame_source"}
+            present = forbidden.intersection(continuity)
+            if present:
+                raise ProjectError(
+                    f"静态分镜 {shot_id} 不得包含视频状态字段：{', '.join(sorted(present))}"
+                )
+            video_fields = {"video_prompt", "video_negative_prompt", "video_duration_sec"}
+            present_video = video_fields.intersection(shot)
+            if present_video:
+                raise ProjectError(
+                    f"静态分镜 {shot_id} 不得包含视频提示词/时长字段：{', '.join(sorted(present_video))}"
+                )
+        elif visual_mode == "video":
+            validate_state(continuity.get("start_state"), "start_state", shot_id)
+            validate_state(continuity.get("end_state"), "end_state", shot_id)
+            if "frame_state" in continuity:
+                raise ProjectError(f"视频分镜 {shot_id} 不得同时包含 frame_state")
+            for field in ("video_prompt", "video_negative_prompt"):
+                if not str(shot.get(field, "")).strip():
+                    raise ProjectError(f"视频分镜 {shot_id} 缺少非空 {field}")
+            duration = shot.get("video_duration_sec")
+            if isinstance(duration, bool) or not isinstance(duration, int) or not 2 <= duration <= 15:
+                raise ProjectError(f"视频分镜 {shot_id}.video_duration_sec 必须是 2-15 的整数")
+            if shot.get("camera_motion") != "none":
+                raise ProjectError(f"视频分镜 {shot_id}.camera_motion 必须为 none")
+            source = continuity.get("wan_start_frame_source")
+            if source not in {"shot_keyframe", "previous_video_last_frame"}:
+                raise ProjectError(f"视频分镜 {shot_id}.wan_start_frame_source 不支持：{source}")
+            if source == "previous_video_last_frame":
+                if index == 0 or relation != "continuous_action":
+                    raise ProjectError(f"视频分镜 {shot_id} 只有连续动作才可使用上一视频尾帧")
+                previous = shots[index - 1]
+                if str(previous.get("visual_mode", "image")).lower() != "video":
+                    raise ProjectError(f"视频分镜 {shot_id} 的上一镜必须也是 video")
+        else:
+            raise ProjectError(f"分镜 {shot_id}.visual_mode 只能是 image 或 video")
+
+
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="检查故事项目结构、媒体素材和 FFmpeg 功能")
@@ -45,6 +188,8 @@ def main() -> int:
         shots = story.get("shots")
         if not isinstance(shots, list) or not shots:
             raise ProjectError("story.json 中 shots 必须是非空数组")
+
+        validate_story_continuity(story, shots)
 
         seen: set[str] = set()
         scene_ids = {
