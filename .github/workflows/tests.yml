@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feat/hybrid-image-video-generation
+      - feat/multi-speaker-dialogue
   pull_request:
     branches:
       - main
