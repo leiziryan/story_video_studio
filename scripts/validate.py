@@ -57,6 +57,8 @@ def validate_story_continuity(story: dict, shots: list[dict]) -> None:
             raise ProjectError(f"Scene ID 重复：{scene_id}")
         scene_ids.add(scene_id)
 
+    if any(not isinstance(shot, dict) for shot in shots):
+        raise ProjectError("schema 3.1 的每个 shot 都必须是 JSON 对象")
     shot_ids = [str(shot.get("id", "")).strip() for shot in shots]
     if any(not shot_id for shot_id in shot_ids):
         raise ProjectError("schema 3.1 的每个 shot 都必须有非空 id")
