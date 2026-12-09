@@ -297,17 +297,27 @@ alignment=2 表示底部居中。字幕烧录仍由 FFmpeg 的 subtitles（libas
 
 项目采用混合视觉策略：每个分镜先生成一张图片，关键动作镜头再将该图作为 Wan 图生视频首帧，其余镜头直接使用静态图并由 OpenCV 轻微运镜。所有视频片段均为无声画面，旁白、背景音乐和音效仍由本地音频链路生成和混合。
 
-### 7.1 分镜数据约定
+### 7.1 分镜数据约定（Story schema 3.1）
 
 `story.json` 的每个 shot 使用：
 
 - `visual_mode: "video"`：使用 `assets/videos/<shot_id>.mp4`。
 - `visual_mode: "image"`：使用 `assets/images/<shot_id>.png` 并执行 `camera_motion`。
-- `image_prompt`：所有镜头都必须有。视频镜头用它生成 Wan 首帧；静态镜头用它生成最终画面。
-- `video_prompt` / `video_negative_prompt` / `video_duration_sec`：仅视频镜头需要。
-- `continuity`：记录与上一镜的关系、开场状态、结束状态、屏幕运动方向、镜头轴线和参考策略。
+- `image_prompt`：所有镜头都必须有。video 镜头用它生成 Wan 首帧；image 镜头用它生成最终静态画面。
+- `video_prompt` / `video_negative_prompt` / `video_duration_sec`：仅 video 镜头需要。
+- `continuity.frame_state`：仅 image 镜头需要，描述这张静态图中人物、道具和环境的确定状态。
+- `continuity.start_state` / `continuity.end_state`：仅 video 镜头需要，分别描述 Wan 视频第一帧和预期最后一帧。
+- `continuity.from_shot_id` / `relation` / `screen_direction` / `camera_axis` / `must_match`：用于描述镜头关系和状态约束。
+- `continuity.context_shot_ids`：可选的前序镜头文字上下文索引，只能引用当前镜头之前的 shot ID，不表示加载图像文件。
+- `continuity.wan_start_frame_source`：仅 video 镜头需要；只有紧邻前一镜也是 video 且关系为 `continuous_action` 时才可使用 `previous_video_last_frame`。
 
-同一角色的身份、发型、服装、体型、道具状态和场景地标由 `continuity_bible` 统一锁定。若相邻视频属于同一连续动作，并且上一镜也是视频，可将当前镜的 `continuity.wan_start_frame_source` 设为 `previous_video_last_frame`，生成器会提取前一段 MP4 的最后一帧作为当前 Wan 首帧。其他情况使用当前镜自己的首帧，并通过角色/场景参考图和前镜结束状态保证视觉一致。不要为普通反应镜头或场景切换强行使用上一段视频尾帧。
+Scene 表示独立的故事空间，不是镜头。一个 Scene 可以包含多个不同景别/机位的 Shot；真正切换地点或室内外空间时建立新 Scene。每个 Shot 的 `scene_id` 必须对应 `scenes[].id`。
+
+**图片生成 Agent 的连续性工作方式：** Agent 一次读取完整 `story.json`，在自己的文本上下文中解析 `continuity_bible`、角色、Scene、当前镜头状态和前序镜头状态。每次调用 T2I 时，通常只把当前镜头完整、自包含的 `image_prompt` 发送给图片模型；结构化 continuity 用于 Agent 的前置一致性检查和必要的短文本补充，不需要重复发送整份 JSON。项目不要求读取、编码或上传前序镜头图片/角色参考图，避免额外图像参考输入及 token/计费开销。由于没有图像参考，跨镜头细节一致性仍依赖角色身份锁定描述、Scene 空间设定、frame_state/start_state 和模型对文本约束的遵循。
+
+当前仓库没有实现通用 T2I Agent/图片模型调用器；图片由外部 Agent 按上述协议生成。Python `validate.py` 负责校验 story.json 的结构和本地素材是否齐全，不会自动把 continuity 注入第三方图片 API。
+
+Wan 生成器仍只使用当前镜头的 `video_prompt`、首帧图和视频参数；不会把完整状态对象重复拼接进 Wan 提示词，避免重复文本和无效 token。若设置 `previous_video_last_frame`，程序会提取上一段 MP4 最后一帧作为当前 Wan 首帧。
 
 ### 7.2 Wan API 配置
 
