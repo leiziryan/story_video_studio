@@ -80,22 +80,7 @@ class StoryContinuitySchemaTests(unittest.TestCase):
         first["continuity"]["wan_start_frame_source"] = "shot_keyframe"
         validate_story_continuity(self.story, self.story["shots"])
 
-    def test_rejects_previous_video_frame_without_previous_video(self):
-        first = self.story["shots"][0]
-        first["visual_mode"] = "video"
-        first["camera_motion"] = "none"
-        first["video_prompt"] = "动作提示词"
-        first["video_negative_prompt"] = "负面提示词"
-        first["video_duration_sec"] = 5
-        first["continuity"].pop("frame_state")
-        first["continuity"]["start_state"] = {
-            "characters": [], "props": [], "environment": "首帧环境"
-        }
-        first["continuity"]["end_state"] = {
-            "characters": [], "props": [], "environment": "尾帧环境"
-        }
-        first["continuity"]["wan_start_frame_source"] = "shot_keyframe"
-
+    def test_rejects_previous_video_frame_when_previous_shot_is_image(self):
         second = self.story["shots"][1]
         second["visual_mode"] = "video"
         second["camera_motion"] = "none"
