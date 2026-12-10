@@ -42,12 +42,34 @@ class VoiceEventSchemaTests(unittest.TestCase):
         ])
         self.assertEqual([event["sequence_in_shot"] for event in events], [1, 2, 3])
         self.assertEqual(events[1]["pause_after_sec"], 0.2)
+        self.assertEqual(events[1]["emotion_text"], "自然、平静，吐字清晰，语气亲切。")
 
     def test_legacy_narration_is_adapted(self):
         story = {"shots": [{"id": "shot_001", "narration": "旧版旁白"}]}
         events = flatten_voice_events(story)
         self.assertEqual(events[0]["id"], "shot_001_narration")
         self.assertEqual(events[0]["speaker_id"], "voice_narrator")
+        self.assertEqual(events[0]["emotion_text"], "自然、平静，吐字清晰，语气亲切。")
+
+    def test_legacy_emotion_and_delivery_are_normalized_to_one_field(self):
+        self.story["shots"][0]["voice_events"][1]["emotion"] = "警觉"
+        self.story["shots"][0]["voice_events"][1]["delivery"] = "轻声提醒，吐字清晰"
+        events = flatten_voice_events(self.story)
+        event = events[1]
+        self.assertEqual(event["emotion_text"], "警觉，轻声提醒，吐字清晰")
+        self.assertNotIn("emotion", event)
+        self.assertNotIn("delivery", event)
+
+    def test_explicit_emotion_text_is_preserved(self):
+        expected = "紧张、害怕，语速稍快，声音略微颤抖。"
+        self.story["shots"][0]["voice_events"][1]["emotion_text"] = expected
+        events = flatten_voice_events(self.story)
+        self.assertEqual(events[1]["emotion_text"], expected)
+
+    def test_rejects_emotion_text_over_500_characters(self):
+        self.story["shots"][0]["voice_events"][1]["emotion_text"] = "情" * 501
+        with self.assertRaises(ProjectError):
+            flatten_voice_events(self.story)
 
     def test_rejects_unknown_speaker(self):
         self.story["shots"][0]["voice_events"][1]["speaker_id"] = "voice_missing"
