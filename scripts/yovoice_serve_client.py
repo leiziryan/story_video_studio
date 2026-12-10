@@ -122,9 +122,8 @@ class YoVoiceServeClient:
     def submit_job(self, request_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Submit the already validated Generation payload.
 
-        CosyVoice3's reference transcript is the top-level `referenceText`
-        Generation field. It must not be added to modelOptions, which is only
-        for advanced options supported by a model family.
+        The validated IndexTTS payload is sent unchanged to the Generation
+        endpoint; model controls stay at the top level, not in modelOptions.
         """
         return self.request_json("PUT", f"/v1/jobs/{request_id}", json_body=dict(payload))
 
