@@ -28,17 +28,22 @@ class YoVoiceTtsPipelineTests(unittest.TestCase):
         )
         self.call_log = self.root / "calls.txt"
         self.fake_cli = self.root / "fake_yovoice"
-        script = (
-            "#!/usr/bin/env python3\n"
-            "import sys, wave\n"
-            "from pathlib import Path\n"
-            "args=sys.argv[1:]\n"
-            f"Path({str(self.call_log)!r}).open('a').write(args[0]+chr(10))\\n"
-            "if args[0] != 'generate': sys.exit(19)\n"
-            "p=Path(args[args.index('--output')+1]); p.parent.mkdir(parents=True, exist_ok=True)\n"
-            "with wave.open(str(p),'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b'\\x00\\x00'*1600)\n"
-            "print('{\"duration\":0.1}')\n"
-        )
+        script = f"""#!/usr/bin/env python3
+import sys, wave
+from pathlib import Path
+args = sys.argv[1:]
+Path({str(self.call_log)!r}).open("a").write(args[0] + chr(10))
+if args[0] != "generate":
+    sys.exit(19)
+output = Path(args[args.index("--output") + 1])
+output.parent.mkdir(parents=True, exist_ok=True)
+with wave.open(str(output), "wb") as wav:
+    wav.setnchannels(1)
+    wav.setsampwidth(2)
+    wav.setframerate(16000)
+    wav.writeframes(bytes(3200))
+print('{{"duration": 0.1}}')
+"""
         self.fake_cli.write_text(script, encoding="utf-8")
         self.fake_cli.chmod(
             self.fake_cli.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
