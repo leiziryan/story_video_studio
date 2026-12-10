@@ -33,7 +33,7 @@ class YoVoiceTtsPipelineTests(unittest.TestCase):
             "import sys, wave\n"
             "from pathlib import Path\n"
             "args=sys.argv[1:]\n"
-            f"Path({str(self.call_log)!r}).open('a').write(args[0]+'\\n')\n"
+            f"Path({str(self.call_log)!r}).open('a').write(args[0]+chr(10))\\n"
             "if args[0] != 'generate': sys.exit(19)\n"
             "p=Path(args[args.index('--output')+1]); p.parent.mkdir(parents=True, exist_ok=True)\n"
             "with wave.open(str(p),'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b'\\x00\\x00'*1600)\n"
