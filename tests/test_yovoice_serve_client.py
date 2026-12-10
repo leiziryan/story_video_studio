@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from yovoice_serve_client import generate_with_serve
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from yovoice_serve_client import build_generation_payload, generate_with_serve
 
 
 def make_wav(path: Path) -> bytes:
@@ -38,17 +42,38 @@ class FakeYoVoiceHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _authorized(self):
+        return self.headers.get("Authorization") == "Bearer " + self.server.token
+
     def do_GET(self):
         path = urlparse(self.path).path
-        if self.headers.get("Authorization") != "Bearer " + self.server.token:
+        if not self._authorized():
             self._json({"error": {"code": "unauthorized"}}, 401)
             return
         if path == "/docs/openapi.json":
-            self._json({"paths": {"/v1/jobs/{requestId}": {"put": {"requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"requestId": {}, "text": {}, "modelId": {}, "voiceId": {}, "referenceText": {}, "modelOptions": {}}}}}}}}}})
+            props = {
+                "text": {}, "modelId": {}, "voiceId": {},
+                "mode": {}, "emotionText": {}, "referenceText": {}, "modelOptions": {},
+            }
+            self._json({
+                "paths": {
+                    "/v1/jobs/{requestId}": {
+                        "put": {
+                            "requestBody": {
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "object", "properties": props}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            })
         elif path == "/v1/status":
             self._json({"engine": "ready", "activity": "idle"})
         elif path == "/v1/models":
-            self._json({"models": [{"id": "cosyvoice3-0.5b-q8", "generationOptions": [{"name": "speed"}]}]})
+            self._json({"models": [{"id": "index-2.5-q8"}]})
         elif path.startswith("/v1/jobs/"):
             rid = path.rsplit("/", 1)[-1]
             job = self.server.jobs.get(rid)
@@ -68,7 +93,7 @@ class FakeYoVoiceHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if self.headers.get("Authorization") != "Bearer " + self.server.token:
+        if not self._authorized():
             self._json({"error": {"code": "unauthorized"}}, 401)
             return
         size = int(self.headers.get("Content-Length", "0"))
@@ -81,7 +106,7 @@ class FakeYoVoiceHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         path = urlparse(self.path).path
-        if self.headers.get("Authorization") != "Bearer " + self.server.token:
+        if not self._authorized():
             self._json({"error": {"code": "unauthorized"}}, 401)
             return
         size = int(self.headers.get("Content-Length", "0"))
@@ -101,9 +126,8 @@ class YoVoiceServeClientTests(unittest.TestCase):
         cls.server.jobs = {}
         cls.server.requests = []
         cls.server.voice_uploads = 0
-        tmp = tempfile.TemporaryDirectory()
-        cls.tmp = tmp
-        wav = Path(tmp.name) / "mock.wav"
+        cls.tmp = tempfile.TemporaryDirectory()
+        wav = Path(cls.tmp.name) / "mock.wav"
         cls.server.wav_bytes = make_wav(wav)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -122,7 +146,7 @@ class YoVoiceServeClientTests(unittest.TestCase):
         (self.project / "build").mkdir(parents=True)
         (self.project / "assets" / "reference").mkdir(parents=True)
         (self.project / "build" / "tts_text").mkdir(parents=True)
-        (self.project / "assets" / "voice").mkdir(parents=True)
+        (self.project / "assets" / "voice_events").mkdir(parents=True)
         self.reference = self.project / "assets" / "reference" / "reference.wav"
         self.reference.write_bytes(self.server.wav_bytes)
         os.environ["TEST_YOVOICE_TOKEN"] = self.server.token
@@ -131,93 +155,152 @@ class YoVoiceServeClientTests(unittest.TestCase):
         self.server.voice_uploads = 0
 
     def tearDown(self):
-        import shutil
         shutil.rmtree(self.work, ignore_errors=True)
         os.environ.pop("TEST_YOVOICE_TOKEN", None)
 
-    def _run_shot(self, shot_id="shot_001", force=False):
-        text_path = self.project / "build" / "tts_text" / f"{shot_id}.txt"
+    def _generate(
+        self, event_id="voice_001", emotion_text="自然、平静。",
+        reference=None, voice_id=None, force=False,
+    ):
+        text_path = self.project / "build" / "tts_text" / f"{event_id}.txt"
         text_path.write_text("你好，欢迎来到森林。", encoding="utf-8")
-        final_wav = self.project / "assets" / "voice" / f"{shot_id}.wav"
-        req, elapsed = generate_with_serve(
+        output = self.project / "assets" / "voice_events" / f"{event_id}.wav"
+        return generate_with_serve(
             project_dir=self.project,
-            shot={"id": shot_id},
+            shot={"id": event_id},
             text_path=text_path,
-            final_wav=final_wav,
+            final_wav=output,
             tts_cfg={
-                "model": "cosyvoice3-0.5b-q8",
-                "reference": "assets/reference/reference.wav",
-                "reference_text": "这是参考音频文本。",
-                "options": {"speed": 1.0},
+                "model": "index-2.5-q8",
+                "reference": str(reference or self.reference),
+                "voice_id": voice_id or "",
+                "emotion_text": emotion_text,
             },
             serve_cfg={
                 "base_url": self.base_url,
                 "token_env": "TEST_YOVOICE_TOKEN",
-                "model_options_key": "cosyvoice3",
-                "reference_text_field": "auto",
+                "reference_voice_name": event_id.split("_")[0],
                 "poll_interval_sec": 1,
             },
             force=force,
-        )
-        return req, final_wav
+        ), output
 
-    def test_upload_reference_once_and_send_transcript_and_options(self):
-        _, wav1 = self._run_shot("shot_001")
-        _, wav2 = self._run_shot("shot_002")
+    def test_payload_contains_only_index_tts_emotion_fields(self):
+        payload = build_generation_payload(
+            "你好。", "index-2.5-q8", "voice-123", "温柔、平静。"
+        )
+        self.assertEqual(
+            payload,
+            {
+                "text": "你好。",
+                "modelId": "index-2.5-q8",
+                "voiceId": "voice-123",
+                "mode": "text",
+                "emotionText": "温柔、平静。",
+            },
+        )
+        for forbidden in ("referenceText", "modelOptions", "voiceDescription", "language"):
+            self.assertNotIn(forbidden, payload)
+
+    def test_reference_upload_is_cached_and_emotion_is_per_event(self):
+        (_, wav1) = self._generate("voice_001", "兴奋、开心，语调上扬。")
+        (_, wav2) = self._generate("voice_002", "紧张、害怕，语速稍快。")
         self.assertTrue(wav1.is_file() and wav2.is_file())
         self.assertEqual(self.server.voice_uploads, 1)
         self.assertEqual(self.server.requests[0]["voiceId"], "voice-test-1")
-        self.assertEqual(self.server.requests[0]["referenceText"], "这是参考音频文本。")
-        self.assertEqual(self.server.requests[0]["modelOptions"], {"cosyvoice3": {"speed": 1.0}})
+        self.assertEqual(self.server.requests[1]["voiceId"], "voice-test-1")
+        self.assertEqual(self.server.requests[0]["emotionText"], "兴奋、开心，语调上扬。")
+        self.assertEqual(self.server.requests[1]["emotionText"], "紧张、害怕，语速稍快。")
+        self.assertTrue(all(x["mode"] == "text" for x in self.server.requests))
+        self.assertTrue(all(x["modelId"] == "index-2.5-q8" for x in self.server.requests))
+        self.assertTrue(all(set(x) == {"text", "modelId", "voiceId", "mode", "emotionText"} for x in self.server.requests))
+
+    def test_two_reference_voices_switch_without_restarting_serve(self):
+        second_reference = self.project / "assets" / "reference" / "second.wav"
+        second_reference.write_bytes(self.server.wav_bytes + b"voice-two")
+        (_, wav1) = self._generate("brother_001", "坚定、沉着。", reference=self.reference)
+        (_, wav2) = self._generate("younger_001", "害怕、紧张。", reference=second_reference)
+        self.assertTrue(wav1.is_file() and wav2.is_file())
+        self.assertEqual(self.server.voice_uploads, 2)
+        self.assertEqual(self.server.requests[0]["voiceId"], "voice-test-1")
+        self.assertEqual(self.server.requests[1]["voiceId"], "voice-test-2")
+
+    def test_preconfigured_voice_id_does_not_require_local_reference(self):
+        text_path = self.project / "build" / "tts_text" / "preconfigured.txt"
+        text_path.write_text("我已经准备好了。", encoding="utf-8")
+        output = self.project / "assets" / "voice_events" / "preconfigured.wav"
+        generate_with_serve(
+            project_dir=self.project,
+            shot={"id": "preconfigured"},
+            text_path=text_path,
+            final_wav=output,
+            tts_cfg={
+                "model": "index-2.5-q8",
+                "voice_id": "registered-voice",
+                "emotion_text": "自然、平静。",
+            },
+            serve_cfg={
+                "base_url": self.base_url,
+                "token_env": "TEST_YOVOICE_TOKEN",
+                "poll_interval_sec": 1,
+            },
+        )
+        self.assertTrue(output.is_file())
+        self.assertEqual(self.server.voice_uploads, 0)
+        self.assertEqual(self.server.requests[0]["voiceId"], "registered-voice")
 
     def test_force_uses_new_request_id(self):
-        first, _ = self._run_shot("shot_001")
-        second, _ = self._run_shot("shot_001", force=True)
-        self.assertNotEqual(first, second)
+        first, _ = self._generate("force_event", "自然、平静。")
+        second, _ = self._generate("force_event", "自然、平静。", force=True)
+        self.assertNotEqual(first[0], second[0])
 
-    def test_generate_tts_cli_dispatches_to_serve_backend(self):
+    def test_generate_tts_dispatches_to_serve_backend(self):
         story = {"shots": [{"id": "shot_001", "narration": "你好，欢迎来到森林。"}]}
-        (self.project / "story.json").write_text(json.dumps(story, ensure_ascii=False), encoding="utf-8")
+        (self.project / "story.json").write_text(
+            json.dumps(story, ensure_ascii=False), encoding="utf-8"
+        )
         config = {
             "tts": {
                 "backend": "serve",
-                "model": "cosyvoice3-0.5b-q8",
-                "reference": "assets/reference/reference.wav",
-                "reference_text": "这是参考音频文本。",
-                "options": {"speed": 1.0},
+                "model": "index-2.5-q8",
+                "voices": {
+                    "voice_narrator": {
+                        "reference": "assets/reference/reference.wav"
+                    }
+                },
                 "text_dir": "build/tts_text",
+                "event_output_dir": "assets/voice_events",
                 "output_dir": "assets/voice",
                 "serve": {
                     "base_url": self.base_url,
                     "token_env": "TEST_YOVOICE_TOKEN",
-                    "model_options_key": "cosyvoice3",
-                    "reference_text_field": "auto",
                     "poll_interval_sec": 1,
                 },
             }
         }
-        (self.project / "render_config.json").write_text(json.dumps(config), encoding="utf-8")
-        (self.project / "build" / "tts_text" / "shot_001.txt").write_text("你好，欢迎来到森林。", encoding="utf-8")
+        (self.project / "render_config.json").write_text(
+            json.dumps(config, ensure_ascii=False), encoding="utf-8"
+        )
         fake_bin = self.work / "fake-bin"
         fake_bin.mkdir()
         fake_ffmpeg = fake_bin / "ffmpeg"
         fake_ffmpeg.write_text(
-            "#!/usr/bin/env python3\\n"
-            "import sys, wave\\n"
-            "with wave.open(sys.argv[-1], 'wb') as out:\\n"
-            " out.setnchannels(2); out.setsampwidth(2); out.setframerate(48000)\\n"
-            " out.writeframes(b'\\\\x00\\\\x00\\\\x00\\\\x00' * 4800)\\n",
+            "#!/usr/bin/env python3\n"
+            "import sys, wave\n"
+            "with wave.open(sys.argv[-1], 'wb') as out:\n"
+            " out.setnchannels(2); out.setsampwidth(2); out.setframerate(48000)\n"
+            " out.writeframes(b'\\x00\\x00\\x00\\x00' * 4800)\n",
             encoding="utf-8",
         )
         fake_ffprobe = fake_bin / "ffprobe"
-        fake_ffprobe.write_text("#!/usr/bin/env python3\\nprint('0.1')\\n", encoding="utf-8")
+        fake_ffprobe.write_text("#!/usr/bin/env python3\nprint('0.1')\n", encoding="utf-8")
         fake_ffmpeg.chmod(0o755)
         fake_ffprobe.chmod(0o755)
 
-        script = Path(__file__).resolve().parents[1] / "scripts" / "generate_tts.py"
+        script = ROOT / "scripts" / "generate_tts.py"
         result = subprocess.run(
             [sys.executable, str(script), str(self.project), "--shot", "shot_001"],
-            cwd=str(script.parents[1]), text=True, capture_output=True, timeout=30,
+            cwd=str(ROOT), text=True, capture_output=True, timeout=30,
             env={
                 **os.environ,
                 "PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", ""),
@@ -225,103 +308,12 @@ class YoVoiceServeClientTests(unittest.TestCase):
             },
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((self.project / "assets" / "voice_events" / "shot_001_narration.wav").is_file())
+        self.assertTrue(
+            (self.project / "assets" / "voice_events" / "shot_001_narration.wav").is_file()
+        )
         self.assertTrue((self.project / "assets" / "voice" / "shot_001.wav").is_file())
-
-    def test_two_reference_voices_switch_without_restarting_the_serve_client(self):
-        second_reference = self.project / "assets" / "reference" / "second.wav"
-        second_reference.write_bytes(self.server.wav_bytes + b"voice-two")
-        outputs = []
-        for event_id, speaker, reference, reference_text, text in [
-            ("voice_brother_001", "brother", self.reference, "哥哥参考原文", "小心一点！"),
-            ("voice_younger_001", "younger", second_reference, "弟弟参考原文", "等等我！"),
-        ]:
-            text_path = self.project / "build" / "tts_text" / f"{event_id}.txt"
-            text_path.write_text(text, encoding="utf-8")
-            output = self.project / "assets" / "voice" / f"{event_id}.wav"
-            generate_with_serve(
-                project_dir=self.project,
-                shot={"id": event_id},
-                text_path=text_path,
-                final_wav=output,
-                tts_cfg={
-                    "model": "cosyvoice3-0.5b-q8",
-                    "reference": str(reference),
-                    "reference_text": reference_text,
-                    "options": {"speed": 1.0},
-                },
-                serve_cfg={
-                    "base_url": self.base_url,
-                    "token_env": "TEST_YOVOICE_TOKEN",
-                    "model_options_key": "cosyvoice3",
-                    "reference_voice_name": speaker,
-                    "poll_interval_sec": 1,
-                },
-            )
-            outputs.append(output)
-
-        self.assertTrue(all(path.is_file() for path in outputs))
-        self.assertEqual(self.server.voice_uploads, 2)
-        self.assertEqual(self.server.requests[0]["voiceId"], "voice-test-1")
-        self.assertEqual(self.server.requests[1]["voiceId"], "voice-test-2")
-        self.assertEqual(self.server.requests[0]["referenceText"], "哥哥参考原文")
-        self.assertEqual(self.server.requests[1]["referenceText"], "弟弟参考原文")
-        self.assertEqual(self.server.requests[0]["modelId"], self.server.requests[1]["modelId"])
-
-    def test_preconfigured_serve_voice_id_does_not_require_local_reference_file(self):
-        text_path = self.project / "build" / "tts_text" / "voice_preconfigured.txt"
-        text_path.write_text("我已经准备好了。", encoding="utf-8")
-        output = self.project / "assets" / "voice" / "voice_preconfigured.wav"
-        generate_with_serve(
-            project_dir=self.project,
-            shot={"id": "voice_preconfigured"},
-            text_path=text_path,
-            final_wav=output,
-            tts_cfg={
-                "model": "cosyvoice3-0.5b-q8",
-                "reference_text": "服务端已登记音色的参考原文",
-            },
-            serve_cfg={
-                "base_url": self.base_url,
-                "token_env": "TEST_YOVOICE_TOKEN",
-                "voice_id": "preconfigured-voice-id",
-                "model_options_key": "cosyvoice3",
-                "poll_interval_sec": 1,
-            },
-        )
-        self.assertTrue(output.is_file())
-        self.assertEqual(self.server.voice_uploads, 0)
-        self.assertEqual(self.server.requests[0]["voiceId"], "preconfigured-voice-id")
-        self.assertEqual(self.server.requests[0]["referenceText"], "服务端已登记音色的参考原文")
-
-    def test_cosyvoice3_reference_text_wins_over_voice_description(self):
-        text_path = self.project / "build" / "tts_text" / "voice_style_conflict.txt"
-        text_path.write_text("轻轻地说话。", encoding="utf-8")
-        output = self.project / "assets" / "voice" / "voice_style_conflict.wav"
-        generate_with_serve(
-            project_dir=self.project,
-            shot={"id": "voice_style_conflict"},
-            text_path=text_path,
-            final_wav=output,
-            tts_cfg={
-                "model": "cosyvoice3-0.5b-q8",
-                "reference": "assets/reference/reference.wav",
-                "reference_text": "这是参考音频文本。",
-                "voice_description": "温柔、轻声、带有疑问语气",
-            },
-            serve_cfg={
-                "base_url": self.base_url,
-                "token_env": "TEST_YOVOICE_TOKEN",
-                "model_options_key": "cosyvoice3",
-                "poll_interval_sec": 1,
-            },
-        )
-        self.assertTrue(output.is_file())
-        request = self.server.requests[0]
-        self.assertEqual(request["referenceText"], "这是参考音频文本。")
-        self.assertNotIn("voiceDescription", request)
-        self.assertNotIn("voice_description", request)
-        self.assertNotIn("instruction", request)
+        self.assertEqual(self.server.requests[0]["mode"], "text")
+        self.assertEqual(self.server.requests[0]["emotionText"], "自然、平静，吐字清晰，语气亲切。")
 
 
 if __name__ == "__main__":
