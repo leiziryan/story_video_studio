@@ -81,7 +81,7 @@ class MultiSpeakerCliPipelineTests(unittest.TestCase):
                 "#!/usr/bin/env python3\n"
                 "import json, os, sys, wave\n"
                 "args=sys.argv[1:]\n"
-                "with open(os.environ['TTS_TEST_LOG'], 'a', encoding='utf-8') as log: log.write(json.dumps(args, ensure_ascii=False)+'\n')\n"
+                "with open(os.environ['TTS_TEST_LOG'], 'a', encoding='utf-8') as log: log.write(json.dumps(args, ensure_ascii=False)+chr(10))\n"
                 "out=args[args.index('--output')+1]\n"
                 "with wave.open(out, 'wb') as wav:\n"
                 " wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000); wav.writeframes(b'\\\\x00\\\\x00'*12000)\n",
