@@ -23,99 +23,80 @@ from yovoice_utils import (
 def resolve_event_tts_config(
     tts_cfg: dict[str, Any], event: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Merge global defaults, legacy shot overrides, voice profile and event override."""
+    """Resolve one speaker's fixed IndexTTS reference and event emotion."""
+    model = str(tts_cfg.get("model", "")).strip()
+    if model != "index-2.5-q8":
+        raise ProjectError(
+            f"当前项目仅支持 IndexTTS 2.5 Q8（index-2.5-q8），实际配置：{model or '(未配置)'}"
+        )
+
     speaker_id = str(event["speaker_id"])
-    shot_id = str(event["shot_id"])
-    event_id = str(event["id"])
-    reserved = {"voices", "by_shot", "by_event", "serve", "backend", "text_dir", "output_dir"}
-    merged = {key: value for key, value in tts_cfg.items() if key not in reserved}
-
-    by_shot = tts_cfg.get("by_shot", {})
-    shot_cfg = by_shot.get(shot_id, {}) if isinstance(by_shot, dict) else {}
-    if not isinstance(shot_cfg, dict):
-        raise ProjectError(f"tts.by_shot.{shot_id} 必须是对象")
-
     voices = tts_cfg.get("voices", {})
-    if voices is not None and not isinstance(voices, dict):
+    if not isinstance(voices, dict):
         raise ProjectError("tts.voices 必须是按 speaker_id 索引的对象")
-    voice_cfg = voices.get(speaker_id, {}) if isinstance(voices, dict) else {}
+    voice_cfg = voices.get(speaker_id)
     if not isinstance(voice_cfg, dict):
-        raise ProjectError(f"tts.voices.{speaker_id} 必须是对象")
+        raise ProjectError(f"tts.voices 缺少声音角色配置：{speaker_id}")
 
-    by_event = tts_cfg.get("by_event", {})
-    event_cfg = by_event.get(event_id, {}) if isinstance(by_event, dict) else {}
-    if not isinstance(event_cfg, dict):
-        raise ProjectError(f"tts.by_event.{event_id} 必须是对象")
+    reference = voice_cfg.get("reference")
+    voice_id = voice_cfg.get("voice_id")
+    voice_serve_cfg = voice_cfg.get("serve", {})
+    if voice_serve_cfg is not None and not isinstance(voice_serve_cfg, dict):
+        raise ProjectError(f"tts.voices.{speaker_id}.serve 必须是对象")
+    if not voice_id and isinstance(voice_serve_cfg, dict):
+        voice_id = voice_serve_cfg.get("voice_id")
 
-    global_options = tts_cfg.get("options", {})
-    if not isinstance(global_options, dict):
-        raise ProjectError("tts.options 必须是对象")
-    merged.update(shot_cfg)
-    merged.update({key: value for key, value in voice_cfg.items() if key not in {"serve", "options"}})
-    merged.update({key: value for key, value in event_cfg.items() if key not in {"serve", "options"}})
-
-    options: dict[str, Any] = dict(global_options)
-    for config in (shot_cfg, voice_cfg, event_cfg):
-        overrides = config.get("options", {})
-        if overrides and not isinstance(overrides, dict):
-            raise ProjectError("TTS options 覆盖值必须是 JSON 对象")
-        if isinstance(overrides, dict):
-            options.update(overrides)
-    merged["options"] = options
-
-    serve_cfg = dict(tts_cfg.get("serve", {}) or {})
-    if not isinstance(tts_cfg.get("serve", {}), dict):
+    serve_cfg = tts_cfg.get("serve", {})
+    if serve_cfg is None:
+        serve_cfg = {}
+    if not isinstance(serve_cfg, dict):
         raise ProjectError("tts.serve 必须是对象")
-    for config in (shot_cfg, voice_cfg, event_cfg):
-        override = config.get("serve", {})
-        if override:
-            if not isinstance(override, dict):
-                raise ProjectError("TTS serve 覆盖配置必须是 JSON 对象")
-            serve_cfg.update(override)
-    for config in (shot_cfg, voice_cfg, event_cfg):
-        if config.get("voice_id") is not None:
-            serve_cfg["voice_id"] = config["voice_id"]
-    serve_cfg["reference_voice_name"] = f"{speaker_id}"
-    merged["serve"] = serve_cfg
-    return merged, serve_cfg
+    serve_cfg = dict(serve_cfg)
+    if voice_id:
+        serve_cfg["voice_id"] = str(voice_id).strip()
+    serve_cfg["reference_voice_name"] = speaker_id
+
+    emotion_text = str(event.get("emotion_text", "")).strip()
+    if not emotion_text:
+        emotion_text = "自然、平静，吐字清晰，语气亲切。"
+
+    resolved = {
+        "model": model,
+        "reference": reference,
+        "emotion_text": emotion_text,
+        "voice_id": str(voice_id).strip() if voice_id else "",
+        "data_dir": tts_cfg.get("data_dir"),
+    }
+    return resolved, serve_cfg
 
 
 def build_command(
     cli: str, project_dir: Path, text_path: Path, temp_wav: Path,
     cfg: dict[str, Any],
 ) -> list[str]:
+    """Build the minimal IndexTTS 2.5 CLI command; model defaults stay in YoVoice."""
     model = str(cfg.get("model", "")).strip()
-    if not model:
-        raise ProjectError("tts.model 未配置，例如 cosyvoice3-0.5b-q8")
-    command = [cli, "generate", "--model", model, "--text-file", str(text_path.resolve())]
+    if model != "index-2.5-q8":
+        raise ProjectError("TTS 模型必须是 index-2.5-q8")
+
     reference = resolve_project_path(project_dir, cfg.get("reference"), required=False)
-    if reference:
-        if not reference.is_file():
-            raise ProjectError(f"TTS 参考音频不存在：{reference}")
-        command.extend(["--reference", str(reference)])
-    elif model.startswith("cosyvoice3"):
-        raise ProjectError(f"CosyVoice3 要求为声音角色 {cfg.get('_speaker_id', '')} 配置 tts.voices.<speaker_id>.reference")
-    reference_text = str(cfg.get("reference_text", "")).strip()
-    if reference_text:
-        command.extend(["--reference-text", reference_text])
-    for key in ("voice", "voice_description", "language"):
-        value = str(cfg.get(key, "")).strip()
-        if key == "voice_description" and model.lower().startswith("cosyvoice3") and reference_text:
-            # Reference-clone mode wins over instruction-mode voice descriptions.
-            continue
-        if value:
-            flag = "--" + key.replace("_", "-")
-            command.extend([flag, value])
-    options = cfg.get("options", {})
-    if not isinstance(options, dict):
-        raise ProjectError("TTS options 必须是 JSON 对象")
-    for key, value in options.items():
-        command.extend(["--option", f"{key}={cli_option_value(value)}"])
-    extra_args = cfg.get("extra_args", [])
-    if not isinstance(extra_args, list) or not all(isinstance(x, (str, int, float)) for x in extra_args):
-        raise ProjectError("tts.extra_args 必须是字符串/数字数组")
-    command.extend(str(value) for value in extra_args)
-    command.extend(["--output", str(temp_wav.resolve())])
+    if reference is None:
+        raise ProjectError("CLI 后端必须为每个 speaker 配置固定参考音频 reference")
+    if not reference.is_file():
+        raise ProjectError(f"TTS 参考音频不存在：{reference}")
+
+    emotion_text = str(cfg.get("emotion_text", "")).strip()
+    if not emotion_text:
+        raise ProjectError("语音事件缺少 emotion_text")
+
+    command = [
+        cli, "generate",
+        "--model", model,
+        "--text-file", str(text_path.resolve()),
+        "--reference", str(reference),
+        "--emotion-text", emotion_text,
+        "--output", str(temp_wav.resolve()),
+    ]
     command.extend(build_common_data_args(cfg.get("data_dir")))
     return command
 
@@ -127,31 +108,26 @@ def event_fingerprint(
     serve_cfg: dict[str, Any],
     project_dir: Path,
 ) -> str:
-    """Fingerprint every input that can change the generated event audio."""
+    """Fingerprint only inputs that can change this IndexTTS event audio."""
     reference = resolve_project_path(project_dir, cfg.get("reference"), required=False)
     reference_digest = None
-    reference_path = str(reference) if reference else str(cfg.get("reference") or "")
+    reference_path = str(reference) if reference else ""
     if reference and reference.is_file():
         digest = hashlib.sha256()
         with reference.open("rb") as stream:
             for block in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(block)
         reference_digest = digest.hexdigest()
+
     payload = {
         "event_id": event["id"],
         "speaker_id": event["speaker_id"],
         "text": event["text"],
+        "emotion_text": cfg.get("emotion_text", event.get("emotion_text")),
         "backend": backend,
         "model": cfg.get("model"),
         "reference_path": reference_path,
         "reference_sha256": reference_digest,
-        "reference_text": cfg.get("reference_text"),
-        "voice": cfg.get("voice"),
-        "voice_description": cfg.get("voice_description"),
-        "language": cfg.get("language"),
-        "options": cfg.get("options", {}),
-        "extra_args": cfg.get("extra_args", []),
-        "data_dir": cfg.get("data_dir"),
         "serve_voice_id": serve_cfg.get("voice_id"),
     }
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
@@ -217,6 +193,8 @@ def main() -> int:
         tts_cfg = config.get("tts", {})
         if not isinstance(tts_cfg, dict):
             raise ProjectError("render_config.json 的 tts 必须是对象")
+        if str(tts_cfg.get("model", "")).strip() != "index-2.5-q8":
+            raise ProjectError("render_config.json 的 tts.model 必须设置为 index-2.5-q8")
         backend = str(tts_cfg.get("backend", "cli")).strip().lower()
         if backend not in {"cli", "serve"}:
             raise ProjectError("tts.backend 仅支持 cli 或 serve")
@@ -251,29 +229,9 @@ def main() -> int:
             try:
                 event_cfg, serve_cfg = resolve_event_tts_config(tts_cfg, event)
                 event_cfg["_speaker_id"] = event["speaker_id"]
-                dynamic_delivery = "，".join(
-                    part for part in (
-                        str(event.get("emotion", "")).strip(),
-                        str(event.get("delivery", "")).strip(),
-                    ) if part
-                )
-                profile_description = str(
-                    event.get("voice_description") or event_cfg.get("voice_description") or ""
-                ).strip()
-                model_name = str(event_cfg.get("model", "")).strip().lower()
-                reference_text = str(event_cfg.get("reference_text", "")).strip()
-
-                # CosyVoice3 treats reference-text cloning and voice-description
-                # instruction as mutually exclusive synthesis modes. When a
-                # reference transcript is configured, preserve the per-speaker
-                # reference voice and do not send the event delivery hints.
-                use_reference_clone = model_name.startswith("cosyvoice3") and bool(reference_text)
-                if use_reference_clone:
-                    event_cfg.pop("voice_description", None)
-                elif dynamic_delivery or profile_description:
-                    event_cfg["voice_description"] = "；".join(
-                        part for part in (profile_description, dynamic_delivery) if part
-                    )
+                event_cfg["emotion_text"] = str(event.get("emotion_text", "")).strip()
+                if not event_cfg["emotion_text"]:
+                    event_cfg["emotion_text"] = "自然、平静，吐字清晰，语气亲切。"
                 fingerprint = event_fingerprint(event, backend, event_cfg, serve_cfg, project_dir)
                 cached_fingerprint = event_fingerprints.get(event_id)
                 if valid_wav(final_wav) and not args.force and cached_fingerprint == fingerprint:
@@ -293,7 +251,8 @@ def main() -> int:
                     else:
                         print(
                             f"[DRY-RUN] serve event={event_id} speaker={event['speaker_id']} "
-                            f"model={event_cfg.get('model')} reference={event_cfg.get('reference') or serve_cfg.get('voice_id')}"
+                            f"model={event_cfg.get('model')} voice_id={serve_cfg.get('voice_id') or '(upload reference)'} "
+                            f"emotion_text={event_cfg.get('emotion_text')!r}"
                         )
                     success += 1
                     continue
