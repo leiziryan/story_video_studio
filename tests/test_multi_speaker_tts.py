@@ -84,10 +84,31 @@ class MultiSpeakerTtsConfigTests(unittest.TestCase):
         self.assertEqual(serve["voice_id"], "voice-id-younger")
         self.assertEqual(resolved["voice_id"], "voice-id-younger")
 
-    def test_rejects_cosvoice_or_other_model_configuration(self):
-        tts = {"model": "cosyvoice3-0.5b-q8", "voices": {}}
+    def test_rejects_non_index_tts_model_configuration(self):
+        tts = {"model": "other-tts-model", "voices": {}}
         with self.assertRaises(ProjectError):
             resolve_event_tts_config(tts, {"id": "voice_001", "speaker_id": "voice_narrator"})
+
+    def test_global_serve_voice_id_cannot_override_other_speakers(self):
+        tts = {
+            "model": "index-2.5-q8",
+            "serve": {
+                "base_url": "http://127.0.0.1:8080",
+                "voice_id": "global-wrong-voice",
+            },
+            "voices": {
+                "voice_brother": {"voice_id": "brother-id"},
+                "voice_younger": {"reference": "assets/reference/younger.wav"},
+            },
+        }
+        _brother_cfg, brother_serve = resolve_event_tts_config(
+            tts, {"id": "voice_001", "speaker_id": "voice_brother"}
+        )
+        _younger_cfg, younger_serve = resolve_event_tts_config(
+            tts, {"id": "voice_002", "speaker_id": "voice_younger"}
+        )
+        self.assertEqual(brother_serve["voice_id"], "brother-id")
+        self.assertNotIn("voice_id", younger_serve)
 
     def test_cli_requires_local_reference_audio(self):
         with tempfile.TemporaryDirectory() as temp:
