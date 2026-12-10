@@ -48,6 +48,13 @@ def valid_volume(value: Any, name: str) -> float:
     return valid_number(value, name, 0.0, 3.0)
 
 
+def get_subtitle_margin_v(config: dict[str, Any]) -> int:
+    value = valid_number(config.get("margin_v", 100), "subtitles.margin_v", 0, 600)
+    if not value.is_integer():
+        raise ProjectError("subtitles.margin_v 必须是整数")
+    return int(value)
+
+
 def get_transition_for_shot(
     shot: dict[str, Any], transitions: dict[str, Any]
 ) -> tuple[str, float]:
@@ -159,10 +166,9 @@ def subtitle_filter(subtitle_path: Path, config: dict[str, Any]) -> str:
     font_size = requested_font_size
     outline = valid_number(config.get("outline", 2), "subtitles.outline", 0, 10)
     shadow = valid_number(config.get("shadow", 0.5), "subtitles.shadow", 0, 10)
-    requested_margin_v = int(config.get("margin_v", 100))
-    # MarginV is a distance from the anchored edge, so a large legacy value
-    # can move a bottom-aligned cue into the middle of the picture.
-    margin_v = min(max(requested_margin_v, 40), 180)
+    # MarginV is measured from the bottom anchor; larger values move
+    # bottom-aligned subtitles farther upward. Do not silently clamp it.
+    margin_v = get_subtitle_margin_v(config)
     margin_l = max(30, int(config.get("margin_l", 45)))
     margin_r = max(30, int(config.get("margin_r", 45)))
     # This project renders story subtitles at bottom-center, regardless of
@@ -577,6 +583,12 @@ def main() -> int:
         # script-info overrides so libass does not use its 384x288 fallback.
         subtitle_render_config["play_res_x"] = width
         subtitle_render_config["play_res_y"] = height
+        if subtitle_for_video is not None:
+            effective_margin_v = get_subtitle_margin_v(subtitle_render_config)
+            print(
+                "字幕样式：Alignment=2（底部居中），"
+                f"MarginV={effective_margin_v}px"
+            )
         render_video_timeline(
             ffmpeg, clip_paths, transitions, shot_durations,
             width, height, fps, video_only_path,
