@@ -254,6 +254,18 @@ class YoVoiceServeClientTests(unittest.TestCase):
         second, _ = self._generate("force_event", "自然、平静。", force=True)
         self.assertNotEqual(first[0], second[0])
 
+    def test_emotion_change_uses_new_request_id_for_same_event(self):
+        first, _ = self._generate("emotion_event", "平静、自然。")
+        second, _ = self._generate(
+            "emotion_event", "愤怒、语气强烈，语速加快。"
+        )
+        self.assertNotEqual(first[0], second[0])
+        self.assertEqual(len(self.server.requests), 2)
+        self.assertNotEqual(
+            self.server.requests[0]["emotionText"],
+            self.server.requests[1]["emotionText"],
+        )
+
     def test_generate_tts_dispatches_to_serve_backend(self):
         story = {"shots": [{"id": "shot_001", "narration": "你好，欢迎来到森林。"}]}
         (self.project / "story.json").write_text(
