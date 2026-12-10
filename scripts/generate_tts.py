@@ -52,6 +52,9 @@ def resolve_event_tts_config(
     if not isinstance(serve_cfg, dict):
         raise ProjectError("tts.serve 必须是对象")
     serve_cfg = dict(serve_cfg)
+    # A registered voice ID belongs to one speaker profile; a global ID would
+    # silently make every character use the same voice identity.
+    serve_cfg.pop("voice_id", None)
     if voice_id:
         serve_cfg["voice_id"] = str(voice_id).strip()
     serve_cfg["reference_voice_name"] = speaker_id
