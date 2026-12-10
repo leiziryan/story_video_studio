@@ -6,6 +6,7 @@ on:
       - main
       - feat/hybrid-image-video-generation
       - feat/multi-speaker-dialogue
+      - feat/index-tts25-emotion-control
   pull_request:
     branches:
       - main
