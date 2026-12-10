@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from common import ProjectError  # noqa: E402
 from render import subtitle_filter  # noqa: E402
 
 
@@ -50,18 +51,33 @@ class SubtitleStyleTests(unittest.TestCase):
         self.assertIn("PlayResX=1080", result)
         self.assertIn("PlayResY=1920", result)
 
-    def test_font_size_64_is_passed_through_while_layout_stays_protected(self):
+    def test_margin_v_200_is_passed_through_without_clamping(self):
         result = subtitle_filter(
             Path("build/subtitles.srt"),
-            {"font_size": 64, "alignment": 5, "margin_v": 900},
+            {"font_size": 64, "alignment": 5, "margin_v": 200},
         )
         self.assertIn("FontSize=64", result)
         self.assertIn("Alignment=2", result)
-        self.assertIn("MarginV=180", result)
+        self.assertIn("MarginV=200", result)
         self.assertIn("PlayResX=1080", result)
         self.assertIn("PlayResY=1920", result)
         self.assertNotIn("Alignment=5", result)
-        self.assertNotIn("MarginV=900", result)
+
+    def test_margin_v_accepts_upper_limit(self):
+        result = subtitle_filter(
+            Path("build/subtitles.srt"),
+            {"margin_v": 600},
+        )
+        self.assertIn("MarginV=600", result)
+
+    def test_invalid_margin_v_values_are_rejected(self):
+        for margin_v in (-1, 601, 100.5, "not-a-number"):
+            with self.subTest(margin_v=margin_v):
+                with self.assertRaises(ProjectError):
+                    subtitle_filter(
+                        Path("build/subtitles.srt"),
+                        {"margin_v": margin_v},
+                    )
 
 
 if __name__ == "__main__":
