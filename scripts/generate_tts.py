@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from common import ProjectError, get_project_files, require_tool
-from voice_events import flatten_voice_events
+from voice_events import flatten_voice_events, resolve_event_tts_controls, validate_tts_control_value
 from voice_timeline import assemble_shot_audio, read_voice_timeline, write_voice_timeline
 from yovoice_serve_client import generate_with_serve
 from yovoice_utils import (
@@ -63,10 +63,12 @@ def resolve_event_tts_config(
     if not emotion_text:
         emotion_text = "自然、平静，吐字清晰，语气亲切。"
 
+    controls = resolve_event_tts_controls(tts_cfg, event)
     resolved = {
         "model": model,
         "reference": reference,
         "emotion_text": emotion_text,
+        **controls,
         "voice_id": str(voice_id).strip() if voice_id else "",
         "data_dir": tts_cfg.get("data_dir"),
     }
@@ -92,12 +94,20 @@ def build_command(
     if not emotion_text:
         raise ProjectError("语音事件缺少 emotion_text")
 
+    emotion_weight = validate_tts_control_value(
+        cfg.get("emotion_weight", 0.6), "emotion_weight", "emotion_weight"
+    )
+    speed = validate_tts_control_value(
+        cfg.get("speed", 1.0), "speed", "speed"
+    )
     command = [
         cli, "generate",
         "--model", model,
         "--text-file", str(text_path.resolve()),
         "--reference", str(reference),
         "--emotion-text", emotion_text,
+        "--emotion-strength", str(emotion_weight),
+        "--speed", str(speed),
         "--output", str(temp_wav.resolve()),
     ]
     command.extend(build_common_data_args(cfg.get("data_dir")))
@@ -127,6 +137,8 @@ def event_fingerprint(
         "speaker_id": event["speaker_id"],
         "text": event["text"],
         "emotion_text": cfg.get("emotion_text", event.get("emotion_text")),
+        "emotion_weight": cfg.get("emotion_weight", event.get("emotion_weight", 0.6)),
+        "speed": cfg.get("speed", event.get("speed", 1.0)),
         "backend": backend,
         "model": cfg.get("model"),
         "reference_path": reference_path,
@@ -238,7 +250,7 @@ def main() -> int:
                 fingerprint = event_fingerprint(event, backend, event_cfg, serve_cfg, project_dir)
                 cached_fingerprint = event_fingerprints.get(event_id)
                 if valid_wav(final_wav) and not args.force and cached_fingerprint == fingerprint:
-                    print(f"[SKIP] {event_id} ({event['speaker_name']}): 文本和音色参数未变化")
+                    print(f"[SKIP] {event_id} ({event['speaker_name']}): 文本和合成参数未变化")
                     skipped += 1
                     continue
                 if final_wav.exists() and not valid_wav(final_wav) and not args.force:
@@ -255,7 +267,8 @@ def main() -> int:
                         print(
                             f"[DRY-RUN] serve event={event_id} speaker={event['speaker_id']} "
                             f"model={event_cfg.get('model')} voice_id={serve_cfg.get('voice_id') or '(upload reference)'} "
-                            f"emotion_text={event_cfg.get('emotion_text')!r}"
+                            f"emotion_text={event_cfg.get('emotion_text')!r} "
+                            f"emotion_weight={event_cfg.get('emotion_weight')} speed={event_cfg.get('speed')}"
                         )
                     success += 1
                     continue

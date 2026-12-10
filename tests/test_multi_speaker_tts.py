@@ -13,7 +13,7 @@ from generate_tts import build_command, resolve_event_tts_config
 
 
 class MultiSpeakerTtsConfigTests(unittest.TestCase):
-    def test_cli_uses_fixed_speaker_reference_and_only_event_emotion(self):
+    def test_cli_uses_fixed_speaker_reference_and_event_controls(self):
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp)
             (project / "assets" / "reference").mkdir(parents=True)
@@ -24,6 +24,7 @@ class MultiSpeakerTtsConfigTests(unittest.TestCase):
             text_file.write_text("小心一点！", encoding="utf-8")
             tts = {
                 "model": "index-2.5-q8",
+                "defaults": {"emotion_weight": 0.6, "speed": 1.0},
                 "voices": {
                     "voice_brother": {"reference": "assets/reference/brother.wav"}
                 },
@@ -33,7 +34,9 @@ class MultiSpeakerTtsConfigTests(unittest.TestCase):
                 "shot_id": "shot_001",
                 "speaker_id": "voice_brother",
                 "text": "小心一点！",
-                "emotion_text": "紧张、警觉，压低声音提醒。",
+                "emotion_text": "紧张、警觉，担心前方存在危险。",
+                "emotion_weight": 0.8,
+                "speed": 1.12,
             }
             resolved, _serve = resolve_event_tts_config(tts, event)
             command = build_command("yovoice", project, text_file, project / "out.wav", resolved)
@@ -41,15 +44,54 @@ class MultiSpeakerTtsConfigTests(unittest.TestCase):
             self.assertIn(str(reference), command)
             self.assertEqual(command[command.index("--emotion-text") + 1], event["emotion_text"])
             self.assertEqual(command[command.index("--model") + 1], "index-2.5-q8")
+            self.assertEqual(command[command.index("--emotion-strength") + 1], "0.8")
+            self.assertEqual(command[command.index("--speed") + 1], "1.12")
             self.assertEqual(
                 {command[i] for i, value in enumerate(command) if value.startswith("--")},
-                {"--model", "--text-file", "--reference", "--emotion-text", "--output"},
+                {"--model", "--text-file", "--reference", "--emotion-text",
+                 "--emotion-strength", "--speed", "--output"},
             )
             for forbidden in (
                 "--reference-text", "--voice-description", "--temperature",
-                "--top-p", "--top-k", "--speed", "--emotion-mode",
+                "--top-p", "--top-k", "--emotion-mode",
             ):
                 self.assertNotIn(forbidden, command)
+
+    def test_event_controls_fall_back_to_project_defaults(self):
+        tts = {
+            "model": "index-2.5-q8",
+            "defaults": {"emotion_weight": 0.55, "speed": 0.96},
+            "voices": {"voice_narrator": {"reference": "assets/reference/narrator.wav"}},
+        }
+        resolved, _ = resolve_event_tts_config(
+            tts, {"id": "voice_001", "speaker_id": "voice_narrator", "emotion_text": "自然、平静。"}
+        )
+        self.assertEqual(resolved["emotion_weight"], 0.55)
+        self.assertEqual(resolved["speed"], 0.96)
+
+    def test_event_controls_override_project_defaults(self):
+        tts = {
+            "model": "index-2.5-q8",
+            "defaults": {"emotion_weight": 0.6, "speed": 1.0},
+            "voices": {"voice_boy": {"reference": "assets/reference/boy.wav"}},
+        }
+        resolved, _ = resolve_event_tts_config(
+            tts, {
+                "id": "voice_001", "speaker_id": "voice_boy",
+                "emotion_weight": 0.82, "speed": 1.15,
+            }
+        )
+        self.assertEqual(resolved["emotion_weight"], 0.82)
+        self.assertEqual(resolved["speed"], 1.15)
+
+    def test_rejects_invalid_project_defaults(self):
+        tts = {
+            "model": "index-2.5-q8",
+            "defaults": {"emotion_weight": 1.2, "speed": 1.0},
+            "voices": {"voice_narrator": {"reference": "assets/reference/narrator.wav"}},
+        }
+        with self.assertRaises(ProjectError):
+            resolve_event_tts_config(tts, {"id": "voice_001", "speaker_id": "voice_narrator"})
 
     def test_each_speaker_resolves_to_its_own_fixed_reference(self):
         tts = {

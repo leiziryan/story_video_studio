@@ -66,6 +66,24 @@ class VoiceEventSchemaTests(unittest.TestCase):
         events = flatten_voice_events(self.story)
         self.assertEqual(events[1]["emotion_text"], expected)
 
+    def test_event_controls_are_preserved_and_normalized(self):
+        event = self.story["shots"][0]["voice_events"][1]
+        event["emotion_weight"] = 0.78
+        event["speed"] = 1.12
+        normalized = flatten_voice_events(self.story)[1]
+        self.assertEqual(normalized["emotion_weight"], 0.78)
+        self.assertEqual(normalized["speed"], 1.12)
+
+    def test_rejects_event_controls_outside_supported_ranges(self):
+        event = self.story["shots"][0]["voice_events"][1]
+        for field, value in (("emotion_weight", 1.01), ("emotion_weight", -0.01),
+                             ("speed", 2.01), ("speed", 0.49), ("speed", True)):
+            event[field] = value
+            with self.subTest(field=field, value=value):
+                with self.assertRaises(ProjectError):
+                    flatten_voice_events(self.story)
+            event.pop(field, None)
+
     def test_rejects_emotion_text_over_500_characters(self):
         self.story["shots"][0]["voice_events"][1]["emotion_text"] = "情" * 501
         with self.assertRaises(ProjectError):

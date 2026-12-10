@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from common import ProjectError
+from voice_events import validate_tts_control_value
 
 
 class YoVoiceHTTPError(ProjectError):
@@ -289,6 +290,7 @@ def _reference_sha256(path: Path) -> str:
 
 def build_generation_payload(
     text: str, model: str, voice_id: str, emotion_text: str,
+    emotion_weight: float = 0.6, speed: float = 1.0,
 ) -> dict[str, Any]:
     """Build the minimal YoVoice Generation payload for IndexTTS 2.5."""
     if model != "index-2.5-q8":
@@ -299,12 +301,18 @@ def build_generation_payload(
         raise ProjectError("IndexTTS serve 请求缺少 voiceId")
     if not emotion_text.strip():
         raise ProjectError("IndexTTS serve 请求缺少 emotionText")
+    emotion_weight = validate_tts_control_value(
+        emotion_weight, "emotion_weight", "emotionStrength"
+    )
+    speed = validate_tts_control_value(speed, "speed", "speed")
     return {
         "text": text,
         "modelId": model,
         "voiceId": voice_id,
         "mode": "text",
         "emotionText": emotion_text,
+        "emotionStrength": emotion_weight,
+        "speed": speed,
     }
 
 
@@ -335,6 +343,8 @@ def generate_with_serve(
     text = text_path.read_text(encoding="utf-8-sig").strip()
     model = str(tts_cfg.get("model", "")).strip()
     emotion_text = str(tts_cfg.get("emotion_text", "")).strip()
+    emotion_weight = validate_tts_control_value(tts_cfg.get("emotion_weight", 0.6), "emotion_weight", "emotionStrength")
+    speed = validate_tts_control_value(tts_cfg.get("speed", 1.0), "speed", "speed")
     if model != "index-2.5-q8":
         raise ProjectError("serve TTS 模型必须是 index-2.5-q8")
     if not text:
@@ -404,7 +414,7 @@ def generate_with_serve(
             _save_state(state_path, state)
 
     props = _request_body_properties(client.get_openapi())
-    required_fields = {"text", "modelId", "voiceId", "mode", "emotionText"}
+    required_fields = {"text", "modelId", "voiceId", "mode", "emotionText", "emotionStrength", "speed"}
     if props:
         missing_fields = sorted(required_fields - props)
         if missing_fields:
@@ -413,7 +423,7 @@ def generate_with_serve(
                 ", ".join(missing_fields)
             )
 
-    payload = build_generation_payload(text, model, voice_id, emotion_text)
+    payload = build_generation_payload(text, model, voice_id, emotion_text, emotion_weight, speed)
     fingerprint = _fingerprint(payload)
     jobs = state.setdefault("jobs", {})
     previous = jobs.get(event_id, {}) if isinstance(jobs, dict) else {}

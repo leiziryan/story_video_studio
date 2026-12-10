@@ -2,7 +2,7 @@
 
 V8 在 V7 基础上增加多角色旁白/对白：一个视觉分镜可以包含多个有序语音事件，每个事件独立选择说话人和参考音色，分别生成原始 WAV，再按实际音频时长组装为分镜语音轨道。CLI 与 serve 两种 YoVoice 后端共享同一套任务清单和音色配置。
 
-本项目的 TTS 仅采用 IndexTTS 2.5 Q8。每个声音角色固定映射一份参考音频，每条语音事件使用自然语言 `emotion_text` 控制演绎情绪。CLI 与 serve 共用同一套事件清单和音色配置，不再适配其他 TTS 模型。
+本项目的 TTS 仅采用 IndexTTS 2.5 Q8。每个声音角色固定映射一份参考音频；每条语音事件可独立设置 `emotion_text`、`emotion_weight` 和 `speed`，未指定的数值使用 `render_config.json` 中的项目默认值。CLI 与 serve 共用同一套事件清单和音色配置，不再适配其他 TTS 模型。
 
 ## 1. 当前完整流水线
 
@@ -138,7 +138,7 @@ projects/demo/
 └── build/tts_manifest.json
 ```
 
-Manifest 会记录 shot_id、event_id、speaker_id、语音类型、文本、停顿和预期文件路径。旧版只有 `shots[].narration` 的项目会自动适配为一个旁白事件，ID 自动生成为 `<shot_id>_narration`。
+Manifest 会记录 shot_id、event_id、speaker_id、语音类型、文本、`emotion_text`、最终生效的 `emotion_weight` / `speed`、停顿和预期文件路径。旧版只有 `shots[].narration` 的项目会自动适配为一个旁白事件，ID 自动生成为 `<shot_id>_narration`。
 
 ## 5. 多角色 IndexTTS 2.5（CLI / serve 双后端）
 
@@ -160,6 +160,10 @@ python scripts/generate_tts.py projects/demo --all
   "backend": "cli",
   "cli_path": "yovoice",
   "model": "index-2.5-q8",
+  "defaults": {
+    "emotion_weight": 0.6,
+    "speed": 1.0
+  },
   "voices": {
     "voice_narrator": {
       "reference": "assets/reference/narrator.wav"
@@ -206,15 +210,15 @@ CLI 与 serve 可以共用同一套 `voices`。CLI 必须为每个 speaker 提�
 }
 ```
 
-`emotion_text` 是直接交给 IndexTTS 的自然语言情绪和表达指导，最多 500 字符。平静台词也要给出简短明确的描述，例如“自然、平静，吐字清晰，语气亲切”。LLM 不需要输出情绪向量、情绪参考音频、emotion mode 或独立 delivery 字段。
+`emotion_text` 是供 IndexTTS 2.5 文本情绪分析模块使用的自然语言情绪描述，最多 500 字符，应表达主导情绪及情境原因，而不是罗列语速、音量等操作指令。平静台词也要给出简短明确的描述。`emotion_weight`（0.0-1.0）和 `speed`（0.5-2.0）是可选的事件级数值控制字段；省略时分别使用 `tts.defaults` 中的 0.6 和 1.0。LLM 不需要输出情绪向量、情绪参考音频、emotion mode 或独立 delivery 字段。
 
 旧故事中的 `emotion` + `delivery` 会在 `voice_events.py` 归一化为 `emotion_text`；旧版 `shots[].narration` 仍会适配为旁白事件。新提示词只生成 `emotion_text`。
 
 ### 5.3 模型参数策略
 
-项目固定使用 `index-2.5-q8`。生成时只传递模型 ID、当前事件文本文件、当前 speaker 的固定参考音频、当前事件的 `emotion_text` 和输出 WAV 路径。
+项目固定使用 `index-2.5-q8`。生成时传递模型 ID、当前事件文本文件、当前 speaker 的固定参考音频、当前事件的 `emotion_text`、最终生效的 `emotion_weight` / `speed` 和输出 WAV 路径。
 
-不传递语速、temperature、top-p、top-k、repetition penalty、max tokens、beam search、emotion strength、seed 或 IndexTTS 分段高级选项，全部沿用 YoVoice / IndexTTS 默认值。CLI 通过 `--emotion-text` 自动进入 text 情绪模式，不需要额外传 `--emotion-mode text`。
+`emotion_weight` 通过 YoVoice CLI 的 `--emotion-strength` 或 Serve 的 `emotionStrength` 传递；`speed` 通过 `--speed` 或 Serve 的 `speed` 传递。其余 temperature、top-p、top-k、repetition penalty、max tokens、beam search、seed 和 IndexTTS 分段高级选项仍沿用 YoVoice / IndexTTS 默认值。CLI 通过 `--emotion-text` 自动进入 text 情绪模式，不需要额外传 `--emotion-mode text`。
 
 CLI 实际调用形式：
 
@@ -223,15 +227,17 @@ yovoice generate \
   --model index-2.5-q8 \
   --text-file build/tts_text/voice_002_001.txt \
   --reference assets/reference/brother.wav \
-  --emotion-text "紧张、害怕，语速稍快，声音略微颤抖，但努力保持冷静。" \
+  --emotion-text "紧张、害怕，意识到危险就在眼前，心里十分慌张。" \
+  --emotion-strength 0.78 \\
+  --speed 1.12 \\
   --output assets/voice_events/voice_002_001.wav
 ```
 
 ### 5.4 CLI / serve 后端差异
 
 - CLI：每条事件调用 `yovoice generate`，用 `--reference` 指定角色音色。
-- serve：每个 speaker 的参考音频先上传到 `POST /v1/voices` 并缓存返回的 voiceId；每条事件提交 `text`、`modelId`、`voiceId`、`mode: "text"` 和 `emotionText` 五个必要字段。
-- serve 的 `mode` 和 `emotionText` 是 Generation 请求顶层字段，不属于 `modelOptions`。
+- serve：每个 speaker 的参考音频先上传到 `POST /v1/voices` 并缓存返回的 voiceId；每条事件提交 `text`、`modelId`、`voiceId`、`mode: "text"`、`emotionText`、`emotionStrength` 和 `speed`。
+- serve 的 `mode`、情绪描述和两个数值控制均为 Generation 请求顶层字段，不属于 `modelOptions`。
 - 两种方式都省略其他合成参数，沿用 YoVoice 默认值；服务端与 CLI 使用相同的 IndexTTS 2.5 模型和情绪文本。
 - serve 仍然串行提交任务；音色上传缓存、requestId 恢复、轮询、下载与 WAV 校验继续保留。
 
@@ -250,7 +256,7 @@ python scripts/generate_tts.py projects/demo --all
 python scripts/generate_tts.py projects/demo --shot shot_003 --force
 ```
 
-每条事件的缓存指纹包含文本、emotion_text、speaker、参考音频 SHA-256、模型与后端。改变台词、情绪描述或参考音频会触发重新生成；参数未变化且 WAV 有效时默认跳过。只有某分镜内所有事件都可用时才会组装覆盖对应的分镜 WAV。
+每条事件的缓存指纹包含文本、emotion_text、最终生效的 emotion_weight / speed、speaker、参考音频 SHA-256、模型与后端。改变台词、情绪描述或参考音频会触发重新生成；参数未变化且 WAV 有效时默认跳过。只有某分镜内所有事件都可用时才会组装覆盖对应的分镜 WAV。
 
 ## 6. 事件级字幕时间轴
 
@@ -433,7 +439,7 @@ serve 后端通过一个常驻 HTTP 服务复用已初始化的推理引擎；�
 - 确认要重做时才加 `--force`。
 - 需要连续生成较多分镜、希望复用常驻模型时，选择 `tts.backend: "serve"`；只生成少量音频或希望沿用 CLI 时，选择 `tts.backend: "cli"`。
 
-CLI / serve 性能比较必须使用相同台词、角色参考音频和 emotion_text；serve 首次上传音色的耗时应单独记录。
+CLI / serve 性能比较必须使用相同台词、角色参考音频、emotion_text、emotion_weight 和 speed；serve 首次上传音色的耗时应单独记录。
 
 ## 10. 其他视频功能
 
@@ -486,7 +492,7 @@ python -m unittest discover -s tests -v
 
 ## 13. YoVoice 常驻 serve 模式（IndexTTS 2.5）
 
-CLI 和 serve 共用 `scripts/generate_tts.py`。只需将 `render_config.json` 中的 `tts.backend` 设置为 `cli` 或 `serve`；模型、speaker 参考音频、台词和 `emotion_text` 均保持一致。
+CLI 和 serve 共用 `scripts/generate_tts.py`。只需将 `render_config.json` 中的 `tts.backend` 设置为 `cli` 或 `serve`；模型、speaker 参考音频、台词、`emotion_text` 和最终生效的 `emotion_weight` / `speed` 均保持一致。
 
 ### 13.1 启动 YoVoice 服务
 
@@ -538,7 +544,7 @@ python scripts/check_yovoice_serve.py projects/demo
   "modelId": "index-2.5-q8",
   "voiceId": "该角色对应的 voiceId",
   "mode": "text",
-  "emotionText": "紧张、害怕，语速稍快，声音略微颤抖，但努力保持冷静。"
+  "emotionText": "紧张、害怕，意识到危险就在眼前，心里十分慌张。"
 }
 ```
 

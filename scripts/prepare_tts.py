@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from common import ProjectError, get_project_files
-from voice_events import flatten_voice_events
+from voice_events import flatten_voice_events, resolve_event_tts_controls
 
 
 def main() -> int:
@@ -35,6 +35,7 @@ def main() -> int:
         manifest_events: list[dict[str, object]] = []
         combined: list[str] = []
         for event in events:
+            controls = resolve_event_tts_controls(tts_config, event)
             event_id = str(event["id"])
             txt_path = output_dir / f"{event_id}.txt"
             txt_path.write_text(str(event["text"]).strip() + "\n", encoding="utf-8")
@@ -49,20 +50,23 @@ def main() -> int:
                 "speaker_id": str(event["speaker_id"]),
                 "speaker_name": str(event["speaker_name"]),
                 "text": str(event["text"]),
+                "emotion_text": str(event["emotion_text"]),
+                "emotion_weight": str(controls["emotion_weight"]),
+                "speed": str(controls["speed"]),
                 "text_file": str(txt_path.relative_to(project_dir)),
                 "expected_event_wav": str(event_voice.relative_to(project_dir)),
                 "expected_shot_wav": str(shot_voice.relative_to(project_dir)),
                 "pause_after_sec": str(event["pause_after_sec"]),
             }
             rows.append(row)
-            manifest_events.append({**event, **{
+            manifest_events.append({**event, **controls, **{
                 "text_file": row["text_file"],
                 "expected_event_wav": row["expected_event_wav"],
                 "expected_shot_wav": row["expected_shot_wav"],
             }})
             combined.append(f"[{event['shot_id']} / {event_id} / {event['speaker_name']}]\n{event['text']}")
 
-        fieldnames = ["shot_id", "shot_no", "event_id", "sequence_in_shot", "event_type", "speaker_id", "speaker_name", "text", "text_file", "expected_event_wav", "expected_shot_wav", "pause_after_sec"]
+        fieldnames = ["shot_id", "shot_no", "event_id", "sequence_in_shot", "event_type", "speaker_id", "speaker_name", "text", "emotion_text", "emotion_weight", "speed", "text_file", "expected_event_wav", "expected_shot_wav", "pause_after_sec"]
         with manifest_path.open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=fieldnames)
             writer.writeheader()

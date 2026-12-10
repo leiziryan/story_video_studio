@@ -13,6 +13,47 @@ from common import ProjectError
 ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 VOICE_TYPES = {"narrator", "character"}
 EVENT_TYPES = {"narration", "dialogue"}
+TTS_CONTROL_RANGES = {
+    "emotion_weight": (0.0, 1.0, 0.6),
+    "speed": (0.5, 2.0, 1.0),
+}
+
+
+def validate_tts_control_value(value: Any, field: str, label: str | None = None) -> float:
+    """Validate and normalize one numeric IndexTTS control."""
+    if field not in TTS_CONTROL_RANGES:
+        raise ProjectError(f"未知的 TTS 事件控制参数：{field}")
+    minimum, maximum, _default = TTS_CONTROL_RANGES[field]
+    where = label or field
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ProjectError(f"{where} 必须是数字")
+    number = float(value)
+    if not minimum <= number <= maximum:
+        raise ProjectError(f"{where} 必须在 {minimum:g} 到 {maximum:g} 之间")
+    return number
+
+
+def resolve_event_tts_controls(
+    tts_cfg: dict[str, Any], event: dict[str, Any]
+) -> dict[str, float]:
+    """Resolve event-level controls first, then render_config defaults."""
+    defaults = tts_cfg.get("defaults", {})
+    if defaults is None:
+        defaults = {}
+    if not isinstance(defaults, dict):
+        raise ProjectError("render_config.json 的 tts.defaults 必须是对象")
+
+    controls: dict[str, float] = {}
+    for field, (_minimum, _maximum, fallback) in TTS_CONTROL_RANGES.items():
+        event_value = event.get(field)
+        if event_value is not None:
+            value = event_value
+            label = f"语音事件 {event.get('id', '(unknown)')}.{field}"
+        else:
+            value = defaults.get(field, fallback)
+            label = f"render_config.json 的 tts.defaults.{field}"
+        controls[field] = validate_tts_control_value(value, field, label)
+    return controls
 
 
 def get_voice_cast(story: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -156,9 +197,22 @@ def flatten_voice_events(
             if len(emotion_text) > 500:
                 raise ProjectError(f"语音事件 {event_id}.emotion_text 不能超过 500 字符")
 
+            control_values = {
+                field: validate_tts_control_value(
+                    raw_event[field], field, f"语音事件 {event_id}.{field}"
+                )
+                for field in TTS_CONTROL_RANGES
+                if raw_event.get(field) is not None
+            }
+
             normalized_event = dict(raw_event)
             normalized_event.pop("emotion", None)
             normalized_event.pop("delivery", None)
+            for field in TTS_CONTROL_RANGES:
+                if field in control_values:
+                    normalized_event[field] = control_values[field]
+                else:
+                    normalized_event.pop(field, None)
             flattened.append({
                 **normalized_event,
                 "id": event_id,

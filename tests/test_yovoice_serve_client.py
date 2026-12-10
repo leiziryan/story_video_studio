@@ -53,7 +53,8 @@ class FakeYoVoiceHandler(BaseHTTPRequestHandler):
         if path == "/docs/openapi.json":
             props = {
                 "text": {}, "modelId": {}, "voiceId": {},
-                "mode": {}, "emotionText": {}, "referenceText": {}, "modelOptions": {},
+                "mode": {}, "emotionText": {}, "emotionStrength": {}, "speed": {},
+                "referenceText": {}, "modelOptions": {},
             }
             self._json({
                 "paths": {
@@ -160,7 +161,7 @@ class YoVoiceServeClientTests(unittest.TestCase):
 
     def _generate(
         self, event_id="voice_001", emotion_text="自然、平静。",
-        reference=None, voice_id=None, force=False,
+        emotion_weight=0.6, speed=1.0, reference=None, voice_id=None, force=False,
     ):
         text_path = self.project / "build" / "tts_text" / f"{event_id}.txt"
         text_path.write_text("你好，欢迎来到森林。", encoding="utf-8")
@@ -175,6 +176,8 @@ class YoVoiceServeClientTests(unittest.TestCase):
                 "reference": str(reference or self.reference),
                 "voice_id": voice_id or "",
                 "emotion_text": emotion_text,
+                "emotion_weight": emotion_weight,
+                "speed": speed,
             },
             serve_cfg={
                 "base_url": self.base_url,
@@ -187,7 +190,7 @@ class YoVoiceServeClientTests(unittest.TestCase):
 
     def test_payload_contains_only_index_tts_emotion_fields(self):
         payload = build_generation_payload(
-            "你好。", "index-2.5-q8", "voice-123", "温柔、平静。"
+            "你好。", "index-2.5-q8", "voice-123", "温柔、平静。", 0.72, 1.15
         )
         self.assertEqual(
             payload,
@@ -197,6 +200,8 @@ class YoVoiceServeClientTests(unittest.TestCase):
                 "voiceId": "voice-123",
                 "mode": "text",
                 "emotionText": "温柔、平静。",
+                "emotionStrength": 0.72,
+                "speed": 1.15,
             },
         )
         for forbidden in ("referenceText", "modelOptions", "voiceDescription", "language"):
@@ -211,9 +216,14 @@ class YoVoiceServeClientTests(unittest.TestCase):
         self.assertEqual(self.server.requests[1]["voiceId"], "voice-test-1")
         self.assertEqual(self.server.requests[0]["emotionText"], "兴奋、开心，语调上扬。")
         self.assertEqual(self.server.requests[1]["emotionText"], "紧张、害怕，语速稍快。")
+        self.assertEqual(self.server.requests[0]["emotionStrength"], 0.6)
+        self.assertEqual(self.server.requests[0]["speed"], 1.0)
+        self.assertEqual(self.server.requests[1]["emotionStrength"], 0.6)
+        self.assertEqual(self.server.requests[1]["speed"], 1.0)
         self.assertTrue(all(x["mode"] == "text" for x in self.server.requests))
         self.assertTrue(all(x["modelId"] == "index-2.5-q8" for x in self.server.requests))
-        self.assertTrue(all(set(x) == {"text", "modelId", "voiceId", "mode", "emotionText"} for x in self.server.requests))
+        expected = {"text", "modelId", "voiceId", "mode", "emotionText", "emotionStrength", "speed"}
+        self.assertTrue(all(set(x) == expected for x in self.server.requests))
 
     def test_two_reference_voices_switch_without_restarting_serve(self):
         second_reference = self.project / "assets" / "reference" / "second.wav"
@@ -255,9 +265,9 @@ class YoVoiceServeClientTests(unittest.TestCase):
         self.assertNotEqual(first[0], second[0])
 
     def test_emotion_change_uses_new_request_id_for_same_event(self):
-        first, _ = self._generate("emotion_event", "平静、自然。")
+        first, _ = self._generate("emotion_event", "平静、自然。", emotion_weight=0.6, speed=1.0)
         second, _ = self._generate(
-            "emotion_event", "愤怒、语气强烈，语速加快。"
+            "emotion_event", "愤怒、语气强烈。", emotion_weight=0.85, speed=1.18
         )
         self.assertNotEqual(first[0], second[0])
         self.assertEqual(len(self.server.requests), 2)
@@ -265,6 +275,8 @@ class YoVoiceServeClientTests(unittest.TestCase):
             self.server.requests[0]["emotionText"],
             self.server.requests[1]["emotionText"],
         )
+        self.assertEqual(self.server.requests[1]["emotionStrength"], 0.85)
+        self.assertEqual(self.server.requests[1]["speed"], 1.18)
 
     def test_generate_tts_dispatches_to_serve_backend(self):
         story = {"shots": [{"id": "shot_001", "narration": "你好，欢迎来到森林。"}]}
@@ -326,6 +338,8 @@ class YoVoiceServeClientTests(unittest.TestCase):
         self.assertTrue((self.project / "assets" / "voice" / "shot_001.wav").is_file())
         self.assertEqual(self.server.requests[0]["mode"], "text")
         self.assertEqual(self.server.requests[0]["emotionText"], "自然、平静，吐字清晰，语气亲切。")
+        self.assertEqual(self.server.requests[0]["emotionStrength"], 0.6)
+        self.assertEqual(self.server.requests[0]["speed"], 1.0)
 
 
 if __name__ == "__main__":

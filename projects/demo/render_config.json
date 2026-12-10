@@ -82,6 +82,10 @@
       "queue_wait_timeout_sec": 1800,
       "poll_interval_sec": 3,
       "busy_retry_interval_sec": 3
+    },
+    "defaults": {
+      "emotion_weight": 0.6,
+      "speed": 1
     }
   },
   "video_generation": {
