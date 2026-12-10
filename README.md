@@ -17,7 +17,7 @@ prepare_tts.py
             │
             ▼
 generate_tts.py（统一入口）
-  ├── CLI：每个事件使用对应 --reference / --reference-text
+  ├── CLI：每个事件使用对应 --reference / --emotion-text
   └── serve：每个事件使用对应 voiceId / mode=text / emotionText
             │
             ▼
