@@ -270,7 +270,7 @@ python scripts/generate_tts.py projects/demo --shot shot_003 --force
 
 生成文件为 `projects/demo/build/subtitles.srt`。新格式按每条 voice event 的真实 WAV 时长和 `start_sec` 定位字幕，再在事件内部按中文逗号、顿号、分号、冒号和句末标点切分。标点不进入画面，只用于辅助判断语义边界。没有事件时间轴时，旧版 narration 仍沿用按整镜 WAV 时长估算的兼容路径。
 
-过长片段会继续拆分，单条字幕最多显示两行。竖屏渲染强制底部居中（Alignment=2），默认字号为 36，并允许项目在 12–160 范围内自行设置、每行最多 12 个字符，并把底部边距限制在 40–180 像素。最重要的是，烧录 SRT 时会把实际视频分辨率作为 libass 的 PlayResX/PlayResY 脚本信息传入 force_style，避免 SRT 使用默认 384×288 画布而导致字号和边距按 6.67 倍缩放。事件内部的字幕时间仍根据文本长度和标点停顿权重估算，但事件的起点、终点来自实测 WAV；全片时间再叠加分镜起点，并考虑 xfade 转场重叠。较短片段会在可读长度范围内合并，避免字幕一闪而过。
+过长片段会继续拆分，单条字幕最多显示两行。竖屏渲染强制底部居中（Alignment=2），默认字号为 36，并允许项目在 12–160 范围内自行设置、每行最多 12 个字符；底部边距 `margin_v` 可设置为 0–600 的整数，值越大，字幕距离画面底边越远、位置越向上。烧录 SRT 时会把实际视频分辨率作为 libass 的 PlayResX/PlayResY 脚本信息传入 force_style，避免 SRT 使用默认 384×288 画布而导致字号和边距按 6.67 倍缩放。事件内部的字幕时间仍根据文本长度和标点停顿权重估算，但事件的起点、终点来自实测 WAV；全片时间再叠加分镜起点，并考虑 xfade 转场重叠。较短片段会在可读长度范围内合并，避免字幕一闪而过。
 
 事件级方案不调用 ASR；事件之间的时间边界是实测音频时长，事件内部的词句边界仍是轻量级估算，不是逐字声学对齐。如果某句话朗读时有特别长或不规则的停顿，估算字幕可能与真实语音存在少量偏差。
 
@@ -294,7 +294,7 @@ python scripts/generate_tts.py projects/demo --shot shot_003 --force
       "show_speaker_name": false
     }
 
-alignment=2 表示底部居中。字幕烧录仍由 FFmpeg 的 subtitles（libass）滤镜完成，但项目不再生成带 Karaoke 标签的 ASS 文件。
+alignment=2 表示底部居中。`margin_v` 的有效范围是 0–600，必须为整数；程序会拒绝越界或小数值，不再把配置静默压缩到 40–180。修改配置后，需重新运行 `python scripts/render.py projects/demo` 重新烧录最终视频；单独运行 `python scripts/subtitle_builder.py projects/demo` 只会重建 SRT，不会改变字幕画面位置。字幕烧录仍由 FFmpeg 的 subtitles（libass）滤镜完成，但项目不再生成带 Karaoke 标签的 ASS 文件。
 
 ## 7. 混合图片与 Wan 2.6 视频生成
 
