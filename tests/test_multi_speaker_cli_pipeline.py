@@ -39,8 +39,8 @@ class MultiSpeakerCliPipelineTests(unittest.TestCase):
                     "estimated_seconds": 4,
                     "voice_events": [
                         {"id": "voice_001_001", "type": "narration", "speaker_id": "voice_narrator", "text": "兄弟俩来到河边。", "pause_after_sec": 0.2},
-                        {"id": "voice_001_002", "type": "dialogue", "speaker_id": "voice_brother", "text": "小心一点！", "emotion": "警觉", "delivery": "轻声提醒", "pause_after_sec": 0.3},
-                        {"id": "voice_001_003", "type": "dialogue", "speaker_id": "voice_younger", "text": "哥哥，我们怎么过去呀？", "emotion": "疑惑", "delivery": "自然地询问", "pause_after_sec": 0},
+                        {"id": "voice_001_002", "type": "dialogue", "speaker_id": "voice_brother", "text": "小心一点！", "emotion_text": "警觉、轻声提醒，语速稍慢，吐字清楚。", "pause_after_sec": 0.3},
+                        {"id": "voice_001_003", "type": "dialogue", "speaker_id": "voice_younger", "text": "哥哥，我们怎么过去呀？", "emotion_text": "疑惑、好奇，语调自然上扬。", "pause_after_sec": 0},
                     ],
                 }],
             }
@@ -49,22 +49,19 @@ class MultiSpeakerCliPipelineTests(unittest.TestCase):
                 "tts": {
                     "backend": "cli",
                     "cli_path": "yovoice",
-                    "model": "cosyvoice3-0.5b-q8",
-                    "options": {"speed": 1.0},
+                    "model": "index-2.5-q8",
                     "voices": {
                         "voice_narrator": {
                             "reference": "assets/reference/narrator.wav",
-                            "reference_text": "旁白参考录音",
+
                         },
                         "voice_brother": {
                             "reference": "assets/reference/brother.wav",
-                            "reference_text": "哥哥参考录音",
-                            "options": {"speed": 0.96},
+
                         },
                         "voice_younger": {
                             "reference": "assets/reference/younger.wav",
-                            "reference_text": "弟弟参考录音",
-                            "options": {"speed": 1.03},
+
                         },
                     },
                     "text_dir": "build/tts_text",
@@ -137,15 +134,16 @@ class MultiSpeakerCliPipelineTests(unittest.TestCase):
             commands = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(len(commands), 3)
             self.assertTrue(all("--voice-description" not in command for command in commands))
+            self.assertTrue(all("--temperature" not in command and "--speed" not in command for command in commands))
             expected = {
-                "voice_narrator": ("narrator.wav", "旁白参考录音"),
-                "voice_brother": ("brother.wav", "哥哥参考录音"),
-                "voice_younger": ("younger.wav", "弟弟参考录音"),
+                "voice_narrator": ("narrator.wav", "自然、平静，吐字清晰，语气亲切。"),
+                "voice_brother": ("brother.wav", "警觉、轻声提醒，语速稍慢，吐字清楚。"),
+                "voice_younger": ("younger.wav", "疑惑、好奇，语调自然上扬。"),
             }
             for command, speaker_id in zip(commands, expected):
-                filename, reference_text = expected[speaker_id]
+                filename, emotion_text = expected[speaker_id]
                 self.assertIn(filename, command[command.index("--reference") + 1])
-                self.assertEqual(command[command.index("--reference-text") + 1], reference_text)
+                self.assertEqual(command[command.index("--emotion-text") + 1], emotion_text)
 
 
 if __name__ == "__main__":
