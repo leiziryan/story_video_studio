@@ -42,6 +42,23 @@ class YoVoiceTtsPipelineTests(unittest.TestCase):
         self.fake_cli.chmod(
             self.fake_cli.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
         )
+
+        self.fake_bin = self.root / "fake-bin"
+        self.fake_bin.mkdir()
+        fake_ffmpeg = self.fake_bin / "ffmpeg"
+        fake_ffmpeg.write_text(
+            "#!/usr/bin/env python3\\n"
+            "import sys, wave\\n"
+            "with wave.open(sys.argv[-1], 'wb') as out:\\n"
+            " out.setnchannels(2); out.setsampwidth(2); out.setframerate(48000)\\n"
+            " out.writeframes(b'\\\\x00\\\\x00\\\\x00\\\\x00' * 4800)\\n",
+            encoding="utf-8",
+        )
+        fake_ffprobe = self.fake_bin / "ffprobe"
+        fake_ffprobe.write_text("#!/usr/bin/env python3\\nprint('0.1')\\n", encoding="utf-8")
+        fake_ffmpeg.chmod(0o755)
+        fake_ffprobe.chmod(0o755)
+
         config = {
             "tts": {
                 "cli_path": str(self.fake_cli),
@@ -65,6 +82,10 @@ class YoVoiceTtsPipelineTests(unittest.TestCase):
     def run_tts(self, *args):
         return subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "generate_tts.py"), str(self.project), *args],
+            env={
+                **__import__("os").environ,
+                "PATH": str(self.fake_bin) + __import__("os").pathsep + __import__("os").environ.get("PATH", ""),
+            },
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
         )
 
