@@ -217,20 +217,21 @@ def main() -> int:
         for event in events:
             event_tts, event_serve = resolve_event_tts_config(tts_config, event)
             event_model = str(event_tts.get("model", "")).strip()
-            if not event_model:
-                raise ProjectError(f"tts.model 未配置（语音事件 {event['id']}）")
+            if event_model != "index-2.5-q8":
+                raise ProjectError(
+                    f"当前项目仅支持 IndexTTS 2.5 Q8，语音事件 {event['id']} 的模型配置为：{event_model or '(未配置)'}"
+                )
             reference_value = event_tts.get("reference")
-            voice_id = event_serve.get("voice_id")
-            if event_model.startswith("cosyvoice3"):
-                if tts_backend == "serve":
-                    usable_reference = bool(reference_value) or bool(voice_id)
-                else:
-                    usable_reference = bool(reference_value)
-                if not usable_reference:
-                    missing.append(
-                        f"语音事件 {event['id']}（{event['speaker_id']}）缺少 CosyVoice3 参考音频；"
-                        "serve 可改用已登记的 voice_id"
-                    )
+            voice_id = event_serve.get("voice_id") or event_tts.get("voice_id")
+
+            if tts_backend == "cli" and not reference_value:
+                missing.append(
+                    f"CLI 模式下声音角色 {event['speaker_id']} 必须配置固定参考音频 reference"
+                )
+            if tts_backend == "serve" and not reference_value and not voice_id:
+                missing.append(
+                    f"serve 模式下声音角色 {event['speaker_id']} 必须配置 reference 或预先登记的 voice_id"
+                )
 
             if reference_value and (tts_backend == "cli" or not voice_id):
                 reference_path = Path(str(reference_value)).expanduser()
