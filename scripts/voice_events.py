@@ -142,7 +142,7 @@ def flatten_voice_events(
                 raise ProjectError(f"语音事件 {event_id}.pause_after_sec 必须在 0 到 3 秒之间")
 
             emotion_text = raw_event.get("emotion_text")
-            if emotion_text is None:
+            if not isinstance(emotion_text, str) or not emotion_text.strip():
                 # Transitional support for stories generated with the previous
                 # emotion + delivery pair. New stories should only use emotion_text.
                 legacy_parts = [
