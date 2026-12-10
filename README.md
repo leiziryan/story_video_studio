@@ -197,7 +197,7 @@ CLI 与 serve 可以共用同一套 `voices`。CLI 必须为每个 speaker 提�
 
 ### 5.2 单一事件情绪字段
 
-新故事的每条 `voice_events[]` 只使用 `emotion_text`：
+新故事的每条 `voice_events[]` 必须包含 `emotion_text`，并可按需增加 `emotion_weight` / `speed`：
 
 ```json
 {
@@ -205,14 +205,16 @@ CLI 与 serve 可以共用同一套 `voices`。CLI 必须为每个 speaker 提�
   "type": "dialogue",
   "speaker_id": "voice_brother",
   "text": "不好！前面好像有什么东西！",
-  "emotion_text": "紧张、害怕，语速稍快，声音略微颤抖，但努力保持冷静，吐字清晰。",
+  "emotion_text": "紧张、害怕，意识到危险就在眼前，心里十分慌张。",
+  "emotion_weight": 0.78,
+  "speed": 1.12,
   "pause_after_sec": 0.3
 }
 ```
 
 `emotion_text` 是供 IndexTTS 2.5 文本情绪分析模块使用的自然语言情绪描述，最多 500 字符，应表达主导情绪及情境原因，而不是罗列语速、音量等操作指令。平静台词也要给出简短明确的描述。`emotion_weight`（0.0-1.0）和 `speed`（0.5-2.0）是可选的事件级数值控制字段；省略时分别使用 `tts.defaults` 中的 0.6 和 1.0。LLM 不需要输出情绪向量、情绪参考音频、emotion mode 或独立 delivery 字段。
 
-旧故事中的 `emotion` + `delivery` 会在 `voice_events.py` 归一化为 `emotion_text`；旧版 `shots[].narration` 仍会适配为旁白事件。新提示词只生成 `emotion_text`。
+旧故事中的 `emotion` + `delivery` 会在 `voice_events.py` 归一化为 `emotion_text`；旧版 `shots[].narration` 仍会适配为旁白事件。新提示词要求生成 `emotion_text`，并仅在需要偏离默认值时输出 `emotion_weight` / `speed`。
 
 ### 5.3 模型参数策略
 
@@ -228,8 +230,8 @@ yovoice generate \
   --text-file build/tts_text/voice_002_001.txt \
   --reference assets/reference/brother.wav \
   --emotion-text "紧张、害怕，意识到危险就在眼前，心里十分慌张。" \
-  --emotion-strength 0.78 \\
-  --speed 1.12 \\
+  --emotion-strength 0.78 \
+  --speed 1.12 \
   --output assets/voice_events/voice_002_001.wav
 ```
 
@@ -256,7 +258,7 @@ python scripts/generate_tts.py projects/demo --all
 python scripts/generate_tts.py projects/demo --shot shot_003 --force
 ```
 
-每条事件的缓存指纹包含文本、emotion_text、最终生效的 emotion_weight / speed、speaker、参考音频 SHA-256、模型与后端。改变台词、情绪描述或参考音频会触发重新生成；参数未变化且 WAV 有效时默认跳过。只有某分镜内所有事件都可用时才会组装覆盖对应的分镜 WAV。
+每条事件的缓存指纹包含文本、emotion_text、最终生效的 emotion_weight / speed、speaker、参考音频 SHA-256、模型与后端。改变台词、情绪描述、情绪强度、语速或参考音频会触发重新生成；参数未变化且 WAV 有效时默认跳过。只有某分镜内所有事件都可用时才会组装覆盖对应的分镜 WAV。
 
 ## 6. 事件级字幕时间轴
 
