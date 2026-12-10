@@ -60,20 +60,20 @@
   },
   "output": "build/final.mp4",
   "tts": {
+    "backend": "cli",
     "cli_path": "yovoice",
-    "model": "cosyvoice3-0.5b-q8",
-    "reference": "assets/reference/shy_girl.wav",
-    "reference_text": "欢迎来到空间站，系统已启动。",
-    "options": {
-      "speed": 1
+    "model": "index-2.5-q8",
+    "voices": {
+      "voice_narrator": {
+        "reference": "assets/reference/shy_girl.wav"
+      }
     },
     "text_dir": "build/tts_text",
+    "event_output_dir": "assets/voice_events",
     "output_dir": "assets/voice",
     "timeout_sec": 1800,
     "retries": 0,
     "data_dir": null,
-    "by_shot": {},
-    "backend": "cli",
     "serve": {
       "base_url": "http://127.0.0.1:8080",
       "token_env": "YOVOICE_API_TOKEN",
@@ -81,10 +81,7 @@
       "generation_timeout_sec": 1800,
       "queue_wait_timeout_sec": 1800,
       "poll_interval_sec": 3,
-      "busy_retry_interval_sec": 3,
-      "reference_voice_name": "story-demo-narrator",
-      "voice_id": null,
-      "model_options_key": "cosyvoice3"
+      "busy_retry_interval_sec": 3
     }
   },
   "video_generation": {
