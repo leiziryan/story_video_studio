@@ -288,6 +288,27 @@ def _reference_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def build_generation_payload(
+    text: str, model: str, voice_id: str, emotion_text: str,
+) -> dict[str, Any]:
+    """Build the minimal YoVoice Generation payload for IndexTTS 2.5."""
+    if model != "index-2.5-q8":
+        raise ProjectError("serve TTS 模型必须是 index-2.5-q8")
+    if not text.strip():
+        raise ProjectError("TTS 正文不能为空")
+    if not voice_id.strip():
+        raise ProjectError("IndexTTS serve 请求缺少 voiceId")
+    if not emotion_text.strip():
+        raise ProjectError("IndexTTS serve 请求缺少 emotionText")
+    return {
+        "text": text,
+        "modelId": model,
+        "voiceId": voice_id,
+        "mode": "text",
+        "emotionText": emotion_text,
+    }
+
+
 def generate_with_serve(
     *,
     project_dir: Path,
@@ -299,60 +320,61 @@ def generate_with_serve(
     force: bool = False,
     dry_run: bool = False,
 ) -> tuple[str, float]:
-    """Generate one WAV through a persistent YoVoice HTTP service."""
+    """Generate one IndexTTS 2.5 event through a persistent YoVoice service."""
     total_started = time.time()
     base_url = str(serve_cfg.get("base_url", "http://127.0.0.1:8080")).rstrip("/")
     token_env = str(serve_cfg.get("token_env", "YOVOICE_API_TOKEN"))
     token = os.environ.get(token_env, "")
     if dry_run:
         return f"serve {base_url} (token from {token_env})", 0.0
+
     client = YoVoiceServeClient(
         base_url, token,
         request_timeout_sec=float(serve_cfg.get("request_timeout_sec", 30)),
     )
-    shot_id = str(shot["id"])
+    event_id = str(shot["id"])
     text = text_path.read_text(encoding="utf-8-sig").strip()
+    model = str(tts_cfg.get("model", "")).strip()
+    emotion_text = str(tts_cfg.get("emotion_text", "")).strip()
+    if model != "index-2.5-q8":
+        raise ProjectError("serve TTS 模型必须是 index-2.5-q8")
     if not text:
         raise ProjectError(f"旁白 TXT 为空：{text_path}")
+    if not emotion_text:
+        raise ProjectError(f"语音事件 {event_id} 缺少 emotion_text")
 
-    model = str(tts_cfg.get("model", "")).strip()
-    if not model:
-        raise ProjectError("tts.model 未配置")
-    options = tts_cfg.get("options", {})
-    by_shot = tts_cfg.get("by_shot", {})
-    shot_cfg = by_shot.get(shot_id, {}) if isinstance(by_shot, dict) else {}
-    shot_cfg = shot_cfg if isinstance(shot_cfg, dict) else {}
-    shot_options = shot_cfg.get("options", {}) if isinstance(shot_cfg.get("options", {}), dict) else {}
-    merged_options = {**(options if isinstance(options, dict) else {}), **shot_options}
-    # `by_shot` may override model and reference settings too.
-    model = str(shot_cfg.get("model", model)).strip()
-    reference_value = shot_cfg.get("reference", tts_cfg.get("reference"))
+    reference_value = tts_cfg.get("reference")
     reference_path = Path(str(reference_value)).expanduser() if reference_value else None
     if reference_path and not reference_path.is_absolute():
         reference_path = (project_dir / reference_path).resolve()
-    reference_text = str(shot_cfg.get("reference_text", tts_cfg.get("reference_text", ""))).strip()
-    name = str(serve_cfg.get("reference_voice_name", f"story-narrator-{project_dir.name}"))
-    cache_key = ""
-    # JSON null becomes Python None. Never stringify it: str(None) == "None"
-    # is truthy and would be sent as a fake voiceId, skipping reference upload.
-    raw_voice_id = shot_cfg.get("voice_id")
-    if raw_voice_id is None:
-        raw_voice_id = serve_cfg.get("voice_id")
-    voice_id = "" if raw_voice_id is None else str(raw_voice_id).strip()
-    if voice_id.lower() in {"", "none", "null", "undefined"}:
-        voice_id = ""
-    if reference_path and not reference_path.is_file() and not voice_id:
-        raise ProjectError(f"参考音频不存在：{reference_path}")
+
+    # A pre-registered voice ID can be supplied per speaker. Otherwise upload
+    # the speaker's fixed reference audio once and cache the returned voiceId.
+    raw_voice_id = tts_cfg.get("voice_id") or serve_cfg.get("voice_id")
+    voice_id = str(raw_voice_id).strip() if raw_voice_id else ""
+    if not voice_id:
+        if reference_path is None:
+            raise ProjectError(
+                f"serve 模式需要为声音角色配置 reference 或预先登记的 voice_id：{tts_cfg.get('speaker_id', '')}"
+            )
+        if not reference_path.is_file():
+            raise ProjectError(f"参考音频不存在：{reference_path}")
+
     state_path = project_dir / "build" / "yovoice_serve_state.json"
     state = _load_state(state_path)
     if not voice_id:
-        if reference_path is None:
-            raise ProjectError("serve 模式需要配置 tts.reference 或 tts.serve.voice_id")
-        cache_key = hashlib.sha256((base_url + "|" + str(reference_path.resolve()) + "|" + _reference_sha256(reference_path)).encode("utf-8")).hexdigest()
+        cache_key = hashlib.sha256(
+            (
+                base_url + "|" + str(reference_path.resolve()) + "|" +
+                _reference_sha256(reference_path)
+            ).encode("utf-8")
+        ).hexdigest()
         cache = state.get("voice_cache", {}).get(cache_key, {})
         if isinstance(cache, dict):
             voice_id = str(cache.get("voice_id", "")).strip()
+
         if not voice_id:
+            name = str(serve_cfg.get("reference_voice_name", "story-voice"))
             queue_wait = float(serve_cfg.get("queue_wait_timeout_sec", 1800))
             queue_start = time.time()
             while True:
@@ -360,132 +382,128 @@ def generate_with_serve(
                     voice_payload = client.upload_voice(reference_path, name)
                     break
                 except YoVoiceHTTPError as exc:
-                    if exc.status == 409 and exc.code and "busy" in exc.code.lower() and time.time() - queue_start < queue_wait:
+                    if (
+                        exc.status == 409 and exc.code and "busy" in exc.code.lower()
+                        and time.time() - queue_start < queue_wait
+                    ):
                         time.sleep(float(serve_cfg.get("busy_retry_interval_sec", 3)))
                         continue
                     raise
-            voice_id = str(_find_value(voice_payload, {"id", "voiceId", "voice_id"}) or "").strip()
+
+            voice_id = str(
+                _find_value(voice_payload, {"id", "voiceId", "voice_id"}) or ""
+            ).strip()
             if not voice_id:
-                raise ProjectError(f"YoVoice 上传参考音频成功，但返回中没有 voice id：{json.dumps(voice_payload, ensure_ascii=False)[:1000]}")
-            state.setdefault("voice_cache", {})[cache_key] = {"voice_id": voice_id, "name": name}
+                raise ProjectError(
+                    "YoVoice 上传参考音频成功，但返回中没有 voice id：" +
+                    json.dumps(voice_payload, ensure_ascii=False)[:1000]
+                )
+            state.setdefault("voice_cache", {})[cache_key] = {
+                "voice_id": voice_id,
+                "name": name,
+            }
             _save_state(state_path, state)
 
     props = _request_body_properties(client.get_openapi())
-    payload: dict[str, Any] = {"text": text, "modelId": model, "voiceId": voice_id}
-    if merged_options:
-        model_options_key = str(serve_cfg.get("model_options_key", "cosyvoice3")).strip()
-        if not model_options_key:
-            raise ProjectError("tts.serve.model_options_key 必须配置，例如从 /v1/models 和 /docs/openapi.json 核对")
-        payload["modelOptions"] = {model_options_key: merged_options}
-    ref_field_cfg = serve_cfg.get("reference_text_field", "auto")
-    if reference_text:
-        if ref_field_cfg == "auto":
-            field_name = "referenceText"
-            if props and field_name not in props:
-                raise ProjectError(
-                    "当前 YoVoice OpenAPI 的 Generation 请求没有声明 referenceText；"
-                    "为避免静默退化为仅使用参考音频，本次停止生成。"
-                )
-        elif isinstance(ref_field_cfg, str) and ref_field_cfg.strip():
-            field_name = ref_field_cfg.strip()
-            if props and field_name not in props:
-                raise ProjectError(
-                    f"tts.serve.reference_text_field={field_name!r} 不在当前 Generation Schema 中。"
-                )
-        else:
-            raise ProjectError("已配置 reference_text，但 tts.serve.reference_text_field 无效。")
-        payload[field_name] = reference_text
-        print(
-            f"[INFO] {shot_id}: 参考原文已作为 Generation 顶层字段 {field_name} 提交 "
-            f"（字符数：{len(reference_text)}）"
-        )
+    required_fields = {"text", "modelId", "voiceId", "mode", "emotionText"}
+    if props:
+        missing_fields = sorted(required_fields - props)
+        if missing_fields:
+            raise ProjectError(
+                "当前 YoVoice Generation Schema 缺少 IndexTTS 2.5 必需字段：" +
+                ", ".join(missing_fields)
+            )
 
-    voice_description = str(shot_cfg.get("voice_description", tts_cfg.get("voice_description", ""))).strip()
-    is_cosyvoice3_reference_mode = model.lower().startswith("cosyvoice3") and bool(reference_text)
-    if voice_description and is_cosyvoice3_reference_mode:
-        print(
-            f"[INFO] {shot_id}: CosyVoice3 使用参考音色克隆模式，"
-            "忽略 voice_description；referenceText 与 voiceDescription 不能同时使用。"
-        )
-    elif voice_description:
-        description_field = next((candidate for candidate in ("voiceDescription", "voice_description", "instruction") if candidate in props), None)
-        if description_field:
-            payload[description_field] = voice_description
-        else:
-            print(f"[WARN] {shot_id}: 当前 serve OpenAPI 未声明 voice description 字段；忽略该参数。")
-
-    language = str(shot_cfg.get("language", tts_cfg.get("language", ""))).strip()
-    if language:
-        language_field = next((candidate for candidate in ("language", "languageCode") if candidate in props), None)
-        if language_field:
-            payload[language_field] = language
-        else:
-            print(f"[WARN] {shot_id}: 当前 serve OpenAPI 未声明 language 字段；忽略该参数。")
-
+    payload = build_generation_payload(text, model, voice_id, emotion_text)
     fingerprint = _fingerprint(payload)
     jobs = state.setdefault("jobs", {})
-    previous = jobs.get(shot_id, {}) if isinstance(jobs, dict) else {}
-    if not force and isinstance(previous, dict) and previous.get("fingerprint") == fingerprint and previous.get("request_id"):
+    previous = jobs.get(event_id, {}) if isinstance(jobs, dict) else {}
+    if (
+        not force and isinstance(previous, dict)
+        and previous.get("fingerprint") == fingerprint
+        and previous.get("request_id")
+    ):
         request_id = str(previous["request_id"])
     else:
         request_id = uuid.uuid4().hex
-        jobs[shot_id] = {"fingerprint": fingerprint, "request_id": request_id, "status": "submitting"}
+        jobs[event_id] = {
+            "fingerprint": fingerprint,
+            "request_id": request_id,
+            "status": "submitting",
+        }
         _save_state(state_path, state)
 
-    # Reuse an in-flight/completed request id for crash-safe recovery. A terminal
-    # failure cannot be restarted with the same ID; use a new ID on next attempt.
+    # Resume the same request after interruption; terminal failures get a new ID.
     try:
-        job = client.get_job(request_id)
-        job = _normalise_job(job)
+        job = _normalise_job(client.get_job(request_id))
         status = str(job.get("status", job.get("state", ""))).lower()
     except YoVoiceHTTPError as exc:
         if exc.status != 404:
             raise
-        status = ""
-        job = {}
+        status, job = "", {}
+
     if status in ("failed", "cancelled", "timed_out"):
         request_id = uuid.uuid4().hex
-        jobs[shot_id] = {"fingerprint": fingerprint, "request_id": request_id, "status": "submitting"}
+        jobs[event_id] = {
+            "fingerprint": fingerprint,
+            "request_id": request_id,
+            "status": "submitting",
+        }
         _save_state(state_path, state)
-        status = ""
-        job = {}
+        status, job = "", {}
 
     if status not in ("running", "completed"):
         queue_wait = float(serve_cfg.get("queue_wait_timeout_sec", 1800))
         queue_start = time.time()
         while True:
             try:
-                job = client.submit_job(request_id, payload)
-                job = _normalise_job(job)
+                job = _normalise_job(client.submit_job(request_id, payload))
                 status = str(job.get("status", job.get("state", "running"))).lower()
                 break
             except YoVoiceHTTPError as exc:
-                if exc.status == 409 and exc.code and "busy" in exc.code.lower() and time.time() - queue_start < queue_wait:
+                if (
+                    exc.status == 409 and exc.code and "busy" in exc.code.lower()
+                    and time.time() - queue_start < queue_wait
+                ):
                     time.sleep(float(serve_cfg.get("busy_retry_interval_sec", 3)))
                     continue
                 raise
 
-    generation_timeout = float(serve_cfg.get("generation_timeout_sec", tts_cfg.get("timeout_sec", 1800)))
+    generation_timeout = float(serve_cfg.get("generation_timeout_sec", 1800))
     poll_interval = max(1.0, float(serve_cfg.get("poll_interval_sec", 3)))
     generation_started = time.time()
-    while status == "running" or status == "submitting" or status == "queued":
+    while status in ("running", "submitting", "queued"):
         if time.time() - generation_started > generation_timeout:
-            raise ProjectError(f"YoVoice serve 生成超时（>{generation_timeout:.0f}s），requestId={request_id}；任务可能仍在服务端运行，可再次执行同一 shot 恢复查询")
+            raise ProjectError(
+                f"YoVoice serve 生成超时（>{generation_timeout:.0f}s），requestId={request_id}；"
+                "任务可能仍在服务端运行，可再次执行同一事件恢复查询"
+            )
         time.sleep(poll_interval)
         job = _normalise_job(client.get_job(request_id))
         status = str(job.get("status", job.get("state", ""))).lower()
-        jobs[shot_id] = {"fingerprint": fingerprint, "request_id": request_id, "status": status}
+        jobs[event_id] = {
+            "fingerprint": fingerprint,
+            "request_id": request_id,
+            "status": status,
+        }
         _save_state(state_path, state)
 
     if status != "completed":
         err = _find_value(job, {"error", "message", "detail"})
-        raise ProjectError(f"YoVoice serve 任务失败：status={status or 'unknown'}，{err or json.dumps(job, ensure_ascii=False)[:1000]}")
+        raise ProjectError(
+            f"YoVoice serve 任务失败：status={status or 'unknown'}，"
+            f"{err or json.dumps(job, ensure_ascii=False)[:1000]}"
+        )
 
     temp_path = final_wav.with_name(f".{final_wav.stem}.serve-{os.getpid()}.wav")
     temp_path.unlink(missing_ok=True)
     client.download_audio(job, temp_path)
     final_wav.parent.mkdir(parents=True, exist_ok=True)
     os.replace(temp_path, final_wav)
-    jobs[shot_id] = {"fingerprint": fingerprint, "request_id": request_id, "status": "completed"}
+    jobs[event_id] = {
+        "fingerprint": fingerprint,
+        "request_id": request_id,
+        "status": "completed",
+    }
     _save_state(state_path, state)
     return request_id, time.time() - total_started
