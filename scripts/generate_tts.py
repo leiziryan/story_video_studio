@@ -15,7 +15,7 @@ from voice_events import flatten_voice_events
 from voice_timeline import assemble_shot_audio, read_voice_timeline, write_voice_timeline
 from yovoice_serve_client import generate_with_serve
 from yovoice_utils import (
-    build_common_data_args, cli_option_value, commit_output, resolve_cli,
+    build_common_data_args, commit_output, resolve_cli,
     resolve_project_path, run_yovoice, temp_output_path,
 )
 
