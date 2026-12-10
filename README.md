@@ -140,7 +140,7 @@ projects/demo/
 
 Manifest 会记录 shot_id、event_id、speaker_id、语音类型、文本、停顿和预期文件路径。旧版只有 `shots[].narration` 的项目会自动适配为一个旁白事件，ID 自动生成为 `<shot_id>_narration`。
 
-## 5. 多角色 YoVoice TTS（CLI / serve 双后端）
+## 5. 多角色 IndexTTS 2.5（CLI / serve 双后端）
 
 统一入口：
 
@@ -149,35 +149,26 @@ python scripts/prepare_tts.py projects/demo
 python scripts/generate_tts.py projects/demo --all
 ```
 
-生产单位是 `voice_event`，而不是 shot。每条事件独立生成原始 WAV；一个分镜的所有事件成功后，再按数组顺序拼接并按 `pause_after_sec` 插入静音，生成最终 `assets/voice/<shot_id>.wav`。真实事件起止时间写入 `build/voice_timeline.json`。
+生产单位仍然是 `voice_event`，而不是 shot。每条事件独立生成原始 WAV；一个分镜的所有事件成功后，再按数组顺序拼接并按 `pause_after_sec` 插入静音，生成 `assets/voice/<shot_id>.wav`。真实事件起止时间写入 `build/voice_timeline.json`。
 
-### 5.1 配置说话人音色
+### 5.1 固定角色音色
 
-`story.json` 的 `voice_cast[].id` 与 `render_config.json` 的 `tts.voices` key 对应。示例：
+`story.json` 的 `voice_cast[].id` 与 `render_config.json` 的 `tts.voices` key 对应。每个声音角色固定使用一份参考音频，同一角色的所有台词都复用这份音色。角色的 `voice_description` 只用于故事角色声音设定，不作为每条 TTS 请求的参数。
 
 ```json
 "tts": {
-  "backend": "serve",
+  "backend": "cli",
   "cli_path": "yovoice",
-  "model": "cosyvoice3-0.5b-q8",
-  "options": {
-    "speed": 1.0
-  },
+  "model": "index-2.5-q8",
   "voices": {
     "voice_narrator": {
-      "reference": "assets/reference/narrator.wav",
-      "reference_text": "旁白参考音频的准确原文",
-      "options": { "speed": 1.0 }
+      "reference": "assets/reference/narrator.wav"
     },
     "voice_brother": {
-      "reference": "assets/reference/brother.wav",
-      "reference_text": "哥哥参考音频的准确原文",
-      "options": { "speed": 0.96 }
+      "reference": "assets/reference/brother.wav"
     },
     "voice_younger": {
-      "reference": "assets/reference/younger.wav",
-      "reference_text": "弟弟参考音频的准确原文",
-      "options": { "speed": 1.02 }
+      "reference": "assets/reference/younger.wav"
     }
   },
   "text_dir": "build/tts_text",
@@ -186,8 +177,6 @@ python scripts/generate_tts.py projects/demo --all
   "timeout_sec": 1800,
   "retries": 0,
   "data_dir": null,
-  "by_shot": {},
-  "by_event": {},
   "serve": {
     "base_url": "http://127.0.0.1:8080",
     "token_env": "YOVOICE_API_TOKEN",
@@ -195,67 +184,73 @@ python scripts/generate_tts.py projects/demo --all
     "generation_timeout_sec": 1800,
     "queue_wait_timeout_sec": 1800,
     "poll_interval_sec": 3,
-    "busy_retry_interval_sec": 3,
-    "model_options_key": "cosyvoice3"
+    "busy_retry_interval_sec": 3
   }
 }
 ```
 
-切换到 CLI 后端，只需要将 `"backend": "cli"`。角色参考音频、参考文本、options 和事件输出目录完全相同；只有调用方式不同。
+CLI 与 serve 可以共用同一套 `voices`。CLI 必须为每个 speaker 提供本地 `reference` 文件；serve 可以上传该文件并缓存返回的 voiceId，也允许在对应 speaker 配置中提供已登记的 `voice_id`（或 `serve.voice_id`）。
 
-- CLI：每条事件映射到 `yovoice generate --reference ... --reference-text ...`。
-- serve：每种参考音频先上传到 `/v1/voices`，缓存返回的 `voiceId`；每条事件生成请求携带对应 `voiceId` 和顶层 `referenceText`。
-- serve 服务只允许一个上传/生成任务占用引擎，本项目按事件串行提交，不并行调用。
+### 5.2 单一事件情绪字段
 
-配置覆盖顺序：全局默认 → `by_shot[shot_id]` → `voices[speaker_id]` → `by_event[event_id]`。options 对象会按 key 合并。一个角色可以在特定事件中覆盖语速或其他模型参数。
+新故事的每条 `voice_events[]` 只使用 `emotion_text`：
 
-CosyVoice3 CLI 需要参考音频；serve 可使用 `voices.<speaker_id>.reference` 上传，也可通过 `voices.<speaker_id>.serve.voice_id` 或 `voices.<speaker_id>.voice_id` 使用已经存在的音色 ID。参考文本必须与对应参考音频实际录音内容一致。
+```json
+{
+  "id": "voice_002_001",
+  "type": "dialogue",
+  "speaker_id": "voice_brother",
+  "text": "不好！前面好像有什么东西！",
+  "emotion_text": "紧张、害怕，语速稍快，声音略微颤抖，但努力保持冷静，吐字清晰。",
+  "pause_after_sec": 0.3
+}
+```
 
-### 5.2 生成命令
+`emotion_text` 是直接交给 IndexTTS 的自然语言情绪和表达指导，最多 500 字符。平静台词也要给出简短明确的描述，例如“自然、平静，吐字清晰，语气亲切”。LLM 不需要输出情绪向量、情绪参考音频、emotion mode 或独立 delivery 字段。
+
+旧故事中的 `emotion` + `delivery` 会在 `voice_events.py` 归一化为 `emotion_text`；旧版 `shots[].narration` 仍会适配为旁白事件。新提示词只生成 `emotion_text`。
+
+### 5.3 模型参数策略
+
+项目固定使用 `index-2.5-q8`。生成时只传递模型 ID、当前事件文本文件、当前 speaker 的固定参考音频、当前事件的 `emotion_text` 和输出 WAV 路径。
+
+不传递语速、temperature、top-p、top-k、repetition penalty、max tokens、beam search、emotion strength、seed 或 IndexTTS 分段高级选项，全部沿用 YoVoice / IndexTTS 默认值。CLI 通过 `--emotion-text` 自动进入 text 情绪模式，不需要额外传 `--emotion-mode text`。
+
+CLI 实际调用形式：
 
 ```bash
-# 导出所有语音事件 TXT 与 manifest
+yovoice generate \
+  --model index-2.5-q8 \
+  --text-file build/tts_text/voice_002_001.txt \
+  --reference assets/reference/brother.wav \
+  --emotion-text "紧张、害怕，语速稍快，声音略微颤抖，但努力保持冷静。" \
+  --output assets/voice_events/voice_002_001.wav
+```
+
+### 5.4 CLI / serve 后端差异
+
+- CLI：每条事件调用 `yovoice generate`，用 `--reference` 指定角色音色。
+- serve：每个 speaker 的参考音频先上传到 `POST /v1/voices` 并缓存返回的 voiceId；每条事件提交 `text`、`modelId`、`voiceId`、`mode: "text"` 和 `emotionText` 五个必要字段。
+- serve 的 `mode` 和 `emotionText` 是 Generation 请求顶层字段，不属于 `modelOptions`。
+- 两种方式都省略其他合成参数，沿用 YoVoice 默认值；服务端与 CLI 使用相同的 IndexTTS 2.5 模型和情绪文本。
+- serve 仍然串行提交任务；音色上传缓存、requestId 恢复、轮询、下载与 WAV 校验继续保留。
+
+### 5.5 生成命令与缓存
+
+```bash
 python scripts/prepare_tts.py projects/demo
 
-# 预览所有事件的 TTS 调用，不执行推理
+# 预览所有事件将执行的 CLI / serve 请求
 python scripts/generate_tts.py projects/demo --all --dry-run
 
-# 生成全部事件，并组装每镜最终语音轨道
+# 生成全部事件并组装各分镜语音轨道
 python scripts/generate_tts.py projects/demo --all
 
-# 只重做 shot_003 内的全部语音事件
+# 只重做指定分镜内的全部语音事件
 python scripts/generate_tts.py projects/demo --shot shot_003 --force
-
-# 批量失败时立即停止
-python scripts/generate_tts.py projects/demo --all --fail-fast
 ```
 
-### 5.3 输出文件与重试策略
-
-```text
-assets/
-├── reference/
-│   ├── narrator.wav
-│   ├── brother.wav
-│   └── younger.wav
-├── voice_events/
-│   ├── voice_001_001.wav
-│   ├── voice_001_002.wav
-│   └── ...
-└── voice/
-    ├── shot_001.wav
-    ├── shot_002.wav
-    └── ...
-
-build/
-├── tts_text/
-├── tts_manifest.csv
-├── tts_manifest.json
-├── voice_timeline.json
-└── yovoice_serve_state.json
-```
-
-已有且有效的事件 WAV 默认跳过；`--force` 才重新生成。单个事件生成失败时，不会组装覆盖该镜头的最终 WAV。只有所选镜头所有事件都准备好且组装成功，才会替换该镜头 WAV。没有语音事件的静默镜头会依据 `estimated_seconds` 生成静音 WAV，使视频渲染仍有明确时长。
+每条事件的缓存指纹包含文本、emotion_text、speaker、参考音频 SHA-256、模型与后端。改变台词、情绪描述或参考音频会触发重新生成；参数未变化且 WAV 有效时默认跳过。只有某分镜内所有事件都可用时才会组装覆盖对应的分镜 WAV。
 
 ## 6. 事件级字幕时间轴
 
@@ -438,7 +433,7 @@ serve 后端通过一个常驻 HTTP 服务复用已初始化的推理引擎；�
 - 确认要重做时才加 `--force`。
 - 需要连续生成较多分镜、希望复用常驻模型时，选择 `tts.backend: "serve"`；只生成少量音频或希望沿用 CLI 时，选择 `tts.backend: "cli"`。
 
-此前在参考文本尚未正确传入 serve 的阶段得到的 CLI/serve 耗时数据，不应作为同等输入条件下的性能对比。应在 referenceText 修复后重新测试。
+CLI / serve 性能比较必须使用相同台词、角色参考音频和 emotion_text；serve 首次上传音色的耗时应单独记录。
 
 ## 10. 其他视频功能
 
@@ -473,10 +468,10 @@ V3 已有功能保持不变：
 | 普通字幕显示不完整 | 调整 max_chars_per_line、font_size 和左右边距后重渲染 |
 | 字幕与语音略有偏差 | 当前按文本长度和标点停顿估算；可优化分句，避免过长且不规则的停顿 |
 | YoVoice CLI 超时 | 调大对应 `timeout_sec`；失败日志保存在 `build/logs/` |
-| serve 返回 HTTP 400 `paramsOutOfRange` | 检查请求是否把参考文本放在顶层 `referenceText`；不要将其嵌入 `modelOptions.cosyvoice3.reference_text`；同时检查 `modelOptions` 中的模型参数是否符合当前模型要求 |
+| serve 返回 HTTP 400 | 检查请求是否包含顶层 `mode: "text"` 和 `emotionText`，以及 `voiceId` 是否属于已上传的参考音色 |
 | serve 返回 `ConnectionRefusedError` | 检查 YoVoice serve 是否正在运行，以及 `base_url`、端口是否与 `127.0.0.1:8080` 一致 |
 | serve 返回 401 / 403 | 检查服务启动时的 Token 与 `token_env` 指向的环境变量是否一致 |
-| serve 生成成功但音色与 CLI 不同 | 确认 `reference` 音频相同、`reference_text` 与录音原文完全一致，且 HTTP 请求确实包含顶层 `referenceText`；再比较模型和 `speed` 等设置 |
+| serve 生成成功但音色与 CLI 不同 | 确认 CLI 与 serve 使用同一 speaker 对应的参考音频、IndexTTS 2.5 模型和相同 emotion_text；检查 serve 请求中的 voiceId |
 
 ## 12. 测试
 
@@ -487,29 +482,15 @@ python -m unittest discover -s tests -v
 
 测试包括 OpenCV 运镜轨迹、无标点语义字幕时间轴、Wan 静音参数与预算保护、透明首帧图片转换、上一镜尾帧接续约束、混合渲染的尾帧定格补齐、多说话人 schema 校验、CLI 角色音色映射、CLI 事件到分镜音频端到端模拟，以及 serve 多音色切换、任务恢复和分镜组装。
 
-自动化测试使用模拟 CLI / HTTP 服务，不等同于真实模型推理。真实 TTS 和音色一致性仍需在安装了 YoVoice / CosyVoice3 的 Mac 上验证。
+自动化测试使用模拟 CLI / HTTP 服务，不等同于真实模型推理。真实 TTS 和音色一致性仍需在安装了 YoVoice / IndexTTS 2.5 Q8 的 Mac 上验证。
 
-## 13. YoVoice 常驻 serve 模式
+## 13. YoVoice 常驻 serve 模式（IndexTTS 2.5）
 
-V6 支持两种 TTS 后端，统一由 `generate_tts.py` 调用：
+CLI 和 serve 共用 `scripts/generate_tts.py`。只需将 `render_config.json` 中的 `tts.backend` 设置为 `cli` 或 `serve`；模型、speaker 参考音频、台词和 `emotion_text` 均保持一致。
 
-- `tts.backend: "cli"`：沿用逐条 `yovoice generate`。
-- `tts.backend: "serve"`：通过 YoVoice 官方 HTTP API 调用常驻推理服务；服务端进程复用已初始化的推理引擎。
+### 13.1 启动 YoVoice 服务
 
-YoVoice 在本项目中只负责 TTS；事件之间的字幕时间使用实测 WAV 时长和事件起点；事件内部的字幕切分时间按文本长度与标点停顿估算，不需要 ASR。
-
-### 13.1 serve 模式的关键限制
-
-1. `serve` 独占其 `--data-dir`。同一数据目录不能同时被桌面 App、其他 CLI 命令或第二个 serve 进程使用。
-2. HTTP 服务一次只处理一个上传或生成任务，不维护服务端队列；本项目客户端会串行提交每个 voice event，并在服务繁忙时重试。
-3. 本项目只使用 HTTP API 的 TTS 参考音色上传、任务提交 / 查询和音频下载端点，不调用任何转写端点。
-4. 不需要下载、配置或加载 Qwen3-ASR 模型；YoVoice 同时承担旁白和角色对白 TTS。
-5. 每条语音事件使用 32 位十六进制 `requestId`。项目将 requestId、完整请求指纹和任务状态写入 `build/yovoice_serve_state.json`，便于中断后恢复查询/下载；事件参数变化或强制重做时使用新的 requestId。
-6. 服务默认只监听 `127.0.0.1:8080`。本地单机使用时不要改成 `0.0.0.0`；跨机器访问需妥善配置 Token，非可信网络必须使用 HTTPS。
-
-### 13.2 启动 YoVoice 服务
-
-先完全退出 YoVoice 桌面 App，确认没有其他 `yovoice` CLI 占用默认数据目录。打开终端 A：
+先完全退出 YoVoice 桌面 App，确认没有其他进程占用同一数据目录。终端 A：
 
 ```bash
 export YOVOICE_API_TOKEN="$(openssl rand -hex 32)"
@@ -519,157 +500,75 @@ yovoice serve \
   --generation-timeout 30m
 ```
 
-保持这个终端运行。Token 只保存在当前终端环境中，不要提交到项目 JSON 或 Git。
-
-打开终端 B，设置同一个 Token：
+保持服务运行。终端 B 设置相同 Token：
 
 ```bash
-export YOVOICE_API_TOKEN="在终端 A 中生成的同一个 Token"
+export YOVOICE_API_TOKEN="终端 A 中生成的同一个 Token"
 ```
 
-检查端口是否监听：
+检查服务：
 
 ```bash
-lsof -nP -iTCP:8080 -sTCP:LISTEN
-```
-
-检查服务状态：
-
-```bash
-curl -sS \
-  -H "Authorization: Bearer $YOVOICE_API_TOKEN" \
+curl -sS -H "Authorization: Bearer $YOVOICE_API_TOKEN" \
   http://127.0.0.1:8080/v1/status
 ```
 
-如果出现 `ConnectionRefusedError`，说明当前没有进程监听该地址 / 端口；先恢复 `yovoice serve`，再检查 API。
-
-### 13.3 检查服务、模型与 Generation Schema
-
-运行项目检查脚本：
+### 13.2 检查模型与接口字段
 
 ```bash
 python scripts/check_yovoice_serve.py projects/demo
 ```
 
-还可以直接查看运行中服务的接口文档：
+检查脚本会验证配置模型为 `index-2.5-q8`、服务是否能匹配该模型，以及 Generation Schema 是否包含 `text`、`modelId`、`voiceId`、`mode` 和 `emotionText`。
 
-```text
-http://127.0.0.1:8080/docs/
-http://127.0.0.1:8080/docs/openapi.json
-```
+也可以查看：
 
-YoVoice v0.9.7 的生成请求在 OpenAPI 中通过 `components.requestBodies.Generation` 定义。`PUT /v1/jobs/{requestId}` 和 `POST /v1/generate` 都引用该请求体。由于路径操作可能只显示：
+- `http://127.0.0.1:8080/v1/models`
+- `http://127.0.0.1:8080/docs/openapi.json`
+
+### 13.3 serve 请求协议
+
+每个 speaker 的固定参考音频通过 `POST /v1/voices` 上传一次，返回的 voiceId 按服务地址、参考音频路径和 SHA-256 缓存。后续事件按 speaker_id 复用对应 voiceId。
+
+每条事件使用的 Generation 请求核心结构：
 
 ```json
 {
-  "requestBody": {
-    "$ref": "#/components/requestBodies/Generation"
-  }
+  "text": "不好！前面好像有什么东西！",
+  "modelId": "index-2.5-q8",
+  "voiceId": "该角色对应的 voiceId",
+  "mode": "text",
+  "emotionText": "紧张、害怕，语速稍快，声音略微颤抖，但努力保持冷静。"
 }
 ```
 
-检查字段时需要继续解析 `$ref`，再查看 Generation 的 `content.application/json.schema.properties`，不能只读取路径操作中的直接 `properties`。
+`mode` 和 `emotionText` 位于 Generation 顶层。不要把它们放入 `modelOptions.index_tts2`。本项目不发送 `referenceText`、CosyVoice 指令、采样参数或其他高级选项；IndexTTS 其余控制沿用 YoVoice 默认值。
 
-当前已在本机 v0.9.7 Schema 中确认：
-
-- `referenceText` 是 Generation 顶层字段，描述为 `Transcript of the reference audio`。
-- `modelOptions` 是按模型家族分组的高级参数对象。
-- Schema 设置 `additionalProperties: false`，未知顶层字段会被拒绝。
-
-因此，本项目 serve 客户端将 `tts.reference_text` 映射为 HTTP 顶层 `referenceText`。不要再配置旧的 `reference_text_field: "auto"`，也不要把参考文本塞入 `modelOptions.cosyvoice3.reference_text`。
-
-### 13.4 切换项目到 serve 后端
-
-在 `projects/demo/render_config.json` 中设置：
-
-```json
-"tts": {
-  "backend": "serve",
-  "model": "cosyvoice3-0.5b-q8",
-  "reference": "assets/reference/shy_girl.wav",
-  "reference_text": "欢迎来到空间站，系统已启动。",
-  "options": {
-    "speed": 1.0
-  },
-  "serve": {
-    "base_url": "http://127.0.0.1:8080",
-    "token_env": "YOVOICE_API_TOKEN",
-    "request_timeout_sec": 30,
-    "generation_timeout_sec": 1800,
-    "queue_wait_timeout_sec": 1800,
-    "poll_interval_sec": 3,
-    "busy_retry_interval_sec": 3,
-    "reference_voice_name": "story-narrator",
-    "voice_id": null,
-    "model_options_key": "cosyvoice3"
-  }
-}
-```
-
-说明：
-
-- `reference` 会通过 `POST /v1/voices?name=...` 上传到服务端音色库；上传成功后返回的 voice ID 会缓存到 `build/yovoice_serve_state.json`，后续 shot 复用，不会重复上传参考音频。
-- `reference_text` 必须是该参考音频中实际说出的原文。生成请求会将它作为顶层 `referenceText` 发送。
-- `options` 是模型高级参数，在 serve 请求中放入 `modelOptions`，并由 `model_options_key` 指定模型家族节点。当前 CosyVoice3 示例使用 `cosyvoice3`。
-- 如果已经在服务端准备好音色，可直接设置 `serve.voice_id`；此时客户端不需要重新上传参考音频。请确认该 voice ID 对应的参考音色与 `reference_text` 一致。
-- `token_env` 指向环境变量名称，不是 Token 本身。避免把真实 Token 写入 `render_config.json`。
-- 旧配置中的 `reference_text_field` 已不再使用，应从 `serve` 子配置中删除。
-
-### 13.5 单个或批量生成
-
-CLI 和 serve 完全使用相同命令：
+### 13.4 运行与恢复
 
 ```bash
-# 单个 shot（生成该镜内全部 voice_events）
+# 单个分镜（生成该镜内全部 voice_events）
 python scripts/generate_tts.py projects/demo --shot shot_001
 
-# 批量 voice events（serve 后端严格串行）
+# 批量生成（serve 严格串行）
 python scripts/generate_tts.py projects/demo --all
 
-# 强制重做单个 shot 内全部语音事件
+# 强制重做
 python scripts/generate_tts.py projects/demo --shot shot_001 --force
 ```
 
-客户端策略：
+客户端会缓存角色音色上传、为每条语音事件建立 requestId 和请求指纹、在网络中断后恢复原任务、在服务繁忙时重试、下载并校验 WAV，然后继续使用原有事件时间轴和分镜组装流程。
 
-- 已有且有效、且事件指纹未变化的 WAV 默认跳过；文本、参考音色文件、模型或参数变更会触发重新生成，`--force` 则无条件重做。
-- 上传的参考音色按服务地址、参考音频路径和 SHA-256 缓存；所有事件均按 speaker_id 选择 voiceId。
-- 每个 voice event 一个 `requestId`；网络断开或脚本退出后再次执行，会尝试恢复同一事件的任务状态。
-- 服务繁忙（HTTP 409 busy）时按 `busy_retry_interval_sec` 等待，直到 `queue_wait_timeout_sec` 超时。
-- 任务运行期间按 `poll_interval_sec` 轮询；完成后从 `downloadPath` 下载 WAV，校验 RIFF/WAVE，再原子替换目标文件。
-- `--force` 会为新生成任务创建新 requestId；不要用旧 ID 修改参数，因为 API 会把不同参数的同 ID 请求视为冲突。
+serve 独占其 `--data-dir`。同一数据目录不要同时被桌面 App、另一条 CLI 生成进程或第二个 serve 进程使用。默认只监听 `127.0.0.1`；不要在不可信网络中暴露无 TLS 的服务。
 
-### 13.6 TTS 事件生成和分镜组装后直接渲染
+### 13.5 测试与真实推理
 
-全部 WAV 生成完成后，无需停止 serve，也无需运行 ASR。直接执行：
-
-    python scripts/subtitle_builder.py projects/demo
-    python scripts/render.py projects/demo
-
-字幕优先读取 `build/voice_timeline.json`，按每条语音事件的真实 WAV 起止时间定位字幕；`subtitles.show_speaker_name=true` 时可给对白增加说话人名称。事件内部仍按语义和文本长度估算，无需 Qwen3-ASR。
-
-### 13.7 端到端模拟 API 测试
-
-当前自动化测试使用本地模拟 HTTP 服务，覆盖 CLI/serve 的角色配置、多个 voiceId 切换、参考音频缓存、异步任务提交/轮询/下载、事件音频拼接、静默镜头和事件级字幕定位：
+自动化测试使用模拟 CLI / HTTP 服务，验证请求字段、角色音色切换、上传缓存、任务恢复、事件 WAV 和分镜组装：
 
 ```bash
+python -m py_compile scripts/*.py tests/*.py
 python -m unittest discover -s tests -v
 ```
 
-模拟 API 测试验证的是客户端请求和状态管理逻辑，不代表已经在所有 YoVoice 版本上完成真实模型推理。真实生成仍需要在安装了 YoVoice、CosyVoice3 模型的 Mac 上验证。
+模拟测试不等同于真实模型推理。真实音色稳定性、情绪表现和 CLI / serve 音质一致性，仍需在安装 IndexTTS 2.5 Q8 的 YoVoice 环境中试听验证。
 
-### 13.8 在 Mac mini M4 上比较 CLI 与 serve 耗时
-
-选择相同的 3–5 个分镜，确保 WAV 都会被重新生成。两次测试必须使用相同旁白文本、参考音频、参考文本、模型和 `speed` 等参数：
-
-```bash
-# A. render_config.json: tts.backend = "cli"
-/usr/bin/time -p python scripts/generate_tts.py projects/demo --all --force
-
-# B. render_config.json: tts.backend = "serve"，并先启动 yovoice serve
-/usr/bin/time -p python scripts/generate_tts.py projects/demo --all --force
-```
-
-记录两次的 `real` 时间。serve 第一个 shot 可能包含模型冷启动和首次参考音色上传；后续 shot 更能体现常驻模型复用收益。两次测试都应确认参考文本确实传递成功，不能拿未带 `referenceText` 的旧测试结果进行速度或音质比较。
-
-如果 YoVoice Engine Runtime 配置了空闲卸载时间，长时间不发送任务后模型可能被卸载。建议在连续批量生成前检查 YoVoice 的 Engine Runtime 设置；不要给 `serve` 命令添加未经当前版本文档确认的参数。
