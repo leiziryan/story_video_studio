@@ -39,7 +39,9 @@ def main() -> int:
         client = YoVoiceServeClient(base_url, token, request_timeout_sec=float(serve.get("request_timeout_sec", 30)))
         status = client.get_status()
         models = client.get_models()
-        model_id = str(tts.get("model", ""))
+        model_id = str(tts.get("model", "")).strip()
+        if model_id != "index-2.5-q8":
+            raise ProjectError("render_config.json 的 tts.model 必须设置为 index-2.5-q8")
         model_entries = [x for x in walk(models) if model_id and any(str(x.get(k, "")) == model_id for k in ("id", "modelId", "model_id"))]
         openapi = client.get_openapi()
         props = sorted(_request_body_properties(openapi))
@@ -56,6 +58,14 @@ def main() -> int:
         if openapi:
             print("PUT /v1/jobs/{requestId} properties:")
             print(", ".join(props) if props else "(could not infer; check /docs/openapi.json)")
+            required_fields = {"text", "modelId", "voiceId", "mode", "emotionText"}
+            missing_fields = sorted(required_fields - set(props))
+            if props and missing_fields:
+                raise ProjectError(
+                    "当前 YoVoice Generation Schema 不支持 IndexTTS 2.5 所需字段：" +
+                    ", ".join(missing_fields)
+                )
+            print("IndexTTS 2.5 emotion-text fields: " + ("ready" if props and not missing_fields else "not confirmed"))
             print("Transcribe endpoint in OpenAPI: " + ("yes" if any("transcrib" in p.lower() for p in paths) else "no"))
         else:
             print("OpenAPI discovery unavailable; open this URL manually:")
