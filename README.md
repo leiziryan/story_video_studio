@@ -2,7 +2,7 @@
 
 V8 在 V7 基础上增加多角色旁白/对白：一个视觉分镜可以包含多个有序语音事件，每个事件独立选择说话人和参考音色，分别生成原始 WAV，再按实际音频时长组装为分镜语音轨道。CLI 与 serve 两种 YoVoice 后端共享同一套任务清单和音色配置。
 
-V5 同时修正了 CosyVoice 3 参考文本在 HTTP 请求中的传递方式：YoVoice v0.9.7 的 `Generation` 请求 Schema 明确声明顶层 `referenceText` 字段。serve 模式应将参考音频对应的原文放在 `referenceText`，不能把它放入 `modelOptions.cosyvoice3.reference_text`。
+本项目的 TTS 仅采用 IndexTTS 2.5 Q8。每个声音角色固定映射一份参考音频，每条语音事件使用自然语言 `emotion_text` 控制演绎情绪。CLI 与 serve 共用同一套事件清单和音色配置，不再适配其他 TTS 模型。
 
 ## 1. 当前完整流水线
 
@@ -18,7 +18,7 @@ prepare_tts.py
             ▼
 generate_tts.py（统一入口）
   ├── CLI：每个事件使用对应 --reference / --reference-text
-  └── serve：每个事件使用对应 voiceId / referenceText
+  └── serve：每个事件使用对应 voiceId / mode=text / emotionText
             │
             ▼
 assets/voice_events/<event_id>.wav（原始事件音频）
@@ -71,7 +71,7 @@ python -m pip install -r requirements.txt
 
 ### 模型准备
 
-- TTS：配置中默认示例为 `cosyvoice3-0.5b-q8`。CosyVoice3 需要参考音频；CLI 模式使用 `--reference`，并可使用 `--reference-text` 提供参考音频对应的准确文本。serve 模式会将参考音频上传到服务端音色库，并在生成请求中通过顶层 `referenceText` 传递参考原文。
+- TTS：仅使用 `index-2.5-q8`。每个 speaker 在 `tts.voices` 中配置固定参考音频；LLM 在每条 `voice_events[]` 中输出 `emotion_text`。
 
 ## 3. 项目目录
 
@@ -542,7 +542,7 @@ python scripts/check_yovoice_serve.py projects/demo
 }
 ```
 
-`mode` 和 `emotionText` 位于 Generation 顶层。不要把它们放入 `modelOptions.index_tts2`。本项目不发送 `referenceText`、CosyVoice 指令、采样参数或其他高级选项；IndexTTS 其余控制沿用 YoVoice 默认值。
+`mode` 和 `emotionText` 位于 Generation 顶层。不要把它们放入 `modelOptions.index_tts2`。本项目不发送其他模型专属指令、采样参数或高级选项；IndexTTS 其余控制沿用 YoVoice 默认值。
 
 ### 13.4 运行与恢复
 
