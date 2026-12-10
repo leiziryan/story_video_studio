@@ -45,10 +45,12 @@ class YoVoiceTtsPipelineTests(unittest.TestCase):
         config = {
             "tts": {
                 "cli_path": str(self.fake_cli),
-                "model": "cosyvoice3-0.5b-q8",
-                "reference": "assets/reference/voice.wav",
-                "reference_text": "参考文本",
-                "options": {"speed": 1.0},
+                "model": "index-2.5-q8",
+                "voices": {
+                    "voice_narrator": {
+                        "reference": "assets/reference/voice.wav"
+                    }
+                },
                 "text_dir": "build/tts_text",
                 "output_dir": "assets/voice",
             }
