@@ -97,8 +97,7 @@ def flatten_voice_events(
                 "type": "narration",
                 "speaker_id": narrator_ids[0],
                 "text": narration,
-                "emotion": "自然",
-                "delivery": "",
+                "emotion_text": "自然、平静，吐字清晰，语气亲切。",
                 "pause_after_sec": 0,
             }]
         if not isinstance(raw_events, list):
@@ -142,14 +141,33 @@ def flatten_voice_events(
             if not 0 <= pause <= 3:
                 raise ProjectError(f"语音事件 {event_id}.pause_after_sec 必须在 0 到 3 秒之间")
 
+            emotion_text = raw_event.get("emotion_text")
+            if emotion_text is None:
+                # Transitional support for stories generated with the previous
+                # emotion + delivery pair. New stories should only use emotion_text.
+                legacy_parts = [
+                    str(raw_event.get("emotion", "")).strip(),
+                    str(raw_event.get("delivery", "")).strip(),
+                ]
+                emotion_text = "，".join(part for part in legacy_parts if part)
+            if not isinstance(emotion_text, str) or not emotion_text.strip():
+                emotion_text = "自然、平静，吐字清晰，语气亲切。"
+            emotion_text = emotion_text.strip()
+            if len(emotion_text) > 500:
+                raise ProjectError(f"语音事件 {event_id}.emotion_text 不能超过 500 字符")
+
+            normalized_event = dict(raw_event)
+            normalized_event.pop("emotion", None)
+            normalized_event.pop("delivery", None)
             flattened.append({
-                **raw_event,
+                **normalized_event,
                 "id": event_id,
                 "type": event_type,
                 "speaker_id": speaker_id,
                 "speaker_name": str(speaker.get("name", speaker_id)),
                 "voice_description": str(speaker.get("voice_description", "")).strip(),
                 "text": text,
+                "emotion_text": emotion_text,
                 "pause_after_sec": pause,
                 "shot_id": shot_id,
                 "shot_title": str(shot.get("title", "")),
