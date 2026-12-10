@@ -8,11 +8,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from common import ProjectError
 from generate_tts import build_command, resolve_event_tts_config
 
 
 class MultiSpeakerTtsConfigTests(unittest.TestCase):
-    def test_each_speaker_gets_its_own_reference_and_options_for_cli(self):
+    def test_cli_uses_fixed_speaker_reference_and_only_event_emotion(self):
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp)
             (project / "assets" / "reference").mkdir(parents=True)
@@ -22,65 +23,82 @@ class MultiSpeakerTtsConfigTests(unittest.TestCase):
             text_file.parent.mkdir(parents=True)
             text_file.write_text("小心一点！", encoding="utf-8")
             tts = {
-                "model": "cosyvoice3-0.5b-q8",
-                "reference": "assets/reference/default.wav",
-                "reference_text": "默认参考文本",
-                "options": {"speed": 1.0},
+                "model": "index-2.5-q8",
                 "voices": {
-                    "voice_brother": {
-                        "reference": "assets/reference/brother.wav",
-                        "reference_text": "哥哥参考音频原文",
-                        "options": {"speed": 0.92},
-                    }
+                    "voice_brother": {"reference": "assets/reference/brother.wav"}
                 },
-                "by_event": {"voice_001": {"options": {"temperature": 0.6}}},
             }
             event = {
-                "id": "voice_001", "shot_id": "shot_001",
-                "speaker_id": "voice_brother", "text": "小心一点！",
+                "id": "voice_001",
+                "shot_id": "shot_001",
+                "speaker_id": "voice_brother",
+                "text": "小心一点！",
+                "emotion_text": "紧张、警觉，压低声音提醒。",
             }
             resolved, _serve = resolve_event_tts_config(tts, event)
             command = build_command("yovoice", project, text_file, project / "out.wav", resolved)
+
             self.assertIn(str(reference), command)
-            self.assertIn("哥哥参考音频原文", command)
-            self.assertIn("speed=0.92", command)
-            self.assertIn("temperature=0.6", command)
-            self.assertNotIn("默认参考文本", command)
+            self.assertEqual(command[command.index("--emotion-text") + 1], event["emotion_text"])
+            self.assertEqual(command[command.index("--model") + 1], "index-2.5-q8")
+            self.assertEqual(
+                {command[i] for i, value in enumerate(command) if value.startswith("--")},
+                {"--model", "--text-file", "--reference", "--emotion-text", "--output"},
+            )
+            for forbidden in (
+                "--reference-text", "--voice-description", "--temperature",
+                "--top-p", "--top-k", "--speed", "--emotion-mode",
+            ):
+                self.assertNotIn(forbidden, command)
 
-    def test_legacy_global_reference_remains_supported(self):
+    def test_each_speaker_resolves_to_its_own_fixed_reference(self):
         tts = {
-            "model": "cosyvoice3-0.5b-q8",
-            "reference": "assets/reference/narrator.wav",
-            "reference_text": "旁白参考原文",
-            "options": {"speed": 1.0},
-        }
-        event = {
-            "id": "shot_001_narration", "shot_id": "shot_001",
-            "speaker_id": "voice_narrator", "text": "很久很久以前",
-        }
-        resolved, _serve = resolve_event_tts_config(tts, event)
-        self.assertEqual(resolved["reference"], "assets/reference/narrator.wav")
-        self.assertEqual(resolved["reference_text"], "旁白参考原文")
-        self.assertEqual(resolved["options"]["speed"], 1.0)
-
-    def test_speaker_specific_voice_id_is_forwarded_to_serve_config(self):
-        tts = {
-            "model": "cosyvoice3-0.5b-q8",
+            "model": "index-2.5-q8",
             "serve": {"base_url": "http://127.0.0.1:8080"},
             "voices": {
-                "voice_younger": {
-                    "voice_id": "voice-id-younger",
-                    "reference_text": "弟弟参考原文",
-                }
+                "voice_brother": {"reference": "assets/reference/brother.wav"},
+                "voice_younger": {"reference": "assets/reference/younger.wav"},
             },
         }
+        brother, _ = resolve_event_tts_config(
+            tts, {"id": "voice_001", "speaker_id": "voice_brother", "emotion_text": "坚定。"}
+        )
+        younger, _ = resolve_event_tts_config(
+            tts, {"id": "voice_002", "speaker_id": "voice_younger", "emotion_text": "害怕。"}
+        )
+        self.assertEqual(brother["reference"], "assets/reference/brother.wav")
+        self.assertEqual(younger["reference"], "assets/reference/younger.wav")
+        self.assertNotEqual(brother["reference"], younger["reference"])
+
+    def test_preconfigured_voice_id_is_forwarded_to_serve(self):
+        tts = {
+            "model": "index-2.5-q8",
+            "serve": {"base_url": "http://127.0.0.1:8080"},
+            "voices": {"voice_younger": {"voice_id": "voice-id-younger"}},
+        }
         event = {
-            "id": "voice_002", "shot_id": "shot_002",
-            "speaker_id": "voice_younger", "text": "哥哥，等等我！",
+            "id": "voice_002", "speaker_id": "voice_younger",
+            "emotion_text": "自然、好奇。",
         }
         resolved, serve = resolve_event_tts_config(tts, event)
         self.assertEqual(serve["voice_id"], "voice-id-younger")
-        self.assertEqual(resolved["reference_text"], "弟弟参考原文")
+        self.assertEqual(resolved["voice_id"], "voice-id-younger")
+
+    def test_rejects_cosvoice_or_other_model_configuration(self):
+        tts = {"model": "cosyvoice3-0.5b-q8", "voices": {}}
+        with self.assertRaises(ProjectError):
+            resolve_event_tts_config(tts, {"id": "voice_001", "speaker_id": "voice_narrator"})
+
+    def test_cli_requires_local_reference_audio(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp)
+            text_file = project / "text.txt"
+            text_file.write_text("你好。", encoding="utf-8")
+            with self.assertRaises(ProjectError):
+                build_command(
+                    "yovoice", project, text_file, project / "out.wav",
+                    {"model": "index-2.5-q8", "emotion_text": "自然、平静。"},
+                )
 
 
 if __name__ == "__main__":
