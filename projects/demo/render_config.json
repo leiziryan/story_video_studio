@@ -1,7 +1,7 @@
 {
   "video": {
-    "width": 1080,
-    "height": 1920,
+    "width": 1024,
+    "height": 1344,
     "fps": 30,
     "fit_mode": "contain",
     "background_color": "0x111111",
@@ -42,8 +42,8 @@
     "burn_in": true,
     "output_srt": "build/subtitles.srt",
     "max_chars_per_line": 12,
-    "font_name": "PingFang SC",
-    "font_size": 80,
+    "font_name": "LXGW WenKai",
+    "font_size": 70,
     "primary_colour": "&H00FFFFFF",
     "outline_colour": "&H99000000",
     "outline": 2,
@@ -60,12 +60,15 @@
   },
   "output": "build/final.mp4",
   "tts": {
-    "backend": "cli",
+    "backend": "serve",
     "cli_path": "yovoice",
     "model": "index-2.5-q8",
     "voices": {
       "voice_narrator": {
-        "reference": "assets/reference/shy_girl.wav"
+        "reference": "assets/reference/voice_narrator.wav"
+      },
+      "voice_001": {
+        "reference": "assets/reference/voice_kaka.wav"
       }
     },
     "text_dir": "build/tts_text",
