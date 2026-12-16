@@ -5,7 +5,9 @@ Local TTS assets and model settings live in render_config.json.
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 from common import ProjectError
@@ -13,10 +15,20 @@ from common import ProjectError
 ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 VOICE_TYPES = {"narrator", "character"}
 EVENT_TYPES = {"narration", "dialogue"}
-TTS_CONTROL_RANGES = {
-    "emotion_weight": (0.0, 1.0, 0.6),
-    "speed": (0.5, 2.0, 1.0),
-}
+
+def _control_ranges() -> dict[str, tuple[float, float, float]]:
+    """Share the event bounds with the workbench without requiring web dependencies."""
+    root = Path(__file__).resolve().parents[1]
+    schema = json.loads((root / "schemas/story.schema.json").read_text("utf-8"))
+    controls = schema["properties"]["shots"]["items"]["properties"]["voice_events"]["items"]["properties"]
+    defaults = json.loads((root / "configs/render_config.default.json").read_text("utf-8"))["tts"]["defaults"]
+    return {
+        k: (float(controls[k]["minimum"]), float(controls[k]["maximum"]), float(defaults[k]))
+        for k in ("emotion_weight", "speed")
+    }
+
+
+TTS_CONTROL_RANGES = _control_ranges()
 
 
 def validate_tts_control_value(value: Any, field: str, label: str | None = None) -> float:

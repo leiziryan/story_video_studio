@@ -1,0 +1,292 @@
+{
+  "type": "object",
+  "properties": {
+    "project_title": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "story_text": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "target_audience": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "target_duration_sec": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "aspect_ratio": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "characters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "minItems": 0
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "minItems": 0
+    },
+    "voice_cast": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "character",
+              "narrator"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name"
+        ]
+      },
+      "minItems": 0
+    },
+    "shots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "scene_id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "image_prompt": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "visual_mode": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "voice_events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "narration",
+                    "dialogue"
+                  ]
+                },
+                "speaker_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "emotion_text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "maxLength": 500
+                },
+                "subtitle_text": {
+                  "type": "string"
+                },
+                "pause_after_sec": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 3
+                },
+                "speed": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 2
+                },
+                "emotion_weight": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "id",
+                "type",
+                "speaker_id",
+                "text"
+              ]
+            },
+            "minItems": 0
+          },
+          "video_duration_sec": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 15
+          },
+          "estimated_seconds": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "video_prompt": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "video_negative_prompt": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "continuity": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "minItems": 1
+    },
+    "visual_plan": {
+      "type": "object",
+      "properties": {
+        "max_video_shots": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_video_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "image_resolution": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*x[1-9][0-9]*$"
+        }
+      }
+    }
+  },
+  "required": [
+    "shots"
+  ],
+  "if": {
+    "required": [
+      "schema_version"
+    ],
+    "properties": {
+      "schema_version": {
+        "const": "3.1"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "project_title",
+      "scenes",
+      "voice_cast",
+      "characters"
+    ],
+    "properties": {
+      "shots": {
+        "items": {
+          "required": [
+            "scene_id",
+            "image_prompt",
+            "visual_mode",
+            "continuity",
+            "voice_events"
+          ],
+          "properties": {
+            "voice_events": {
+              "items": {
+                "required": [
+                  "emotion_text"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "voice_cast": {
+        "minItems": 1
+      }
+    }
+  }
+}

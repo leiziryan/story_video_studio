@@ -1,0 +1,108 @@
+{
+  "video": {
+    "width": 1024,
+    "height": 1024,
+    "fps": 30,
+    "fit_mode": "contain",
+    "background_color": "0x111111",
+    "crf": 23,
+    "preset": "medium",
+    "intermediate_crf": 20,
+    "intermediate_preset": "ultrafast"
+  },
+  "timing": {
+    "tail_padding_sec": 0.8,
+    "voice_fade_in_sec": 0.08,
+    "voice_fade_out_sec": 0.25
+  },
+  "transitions": {
+    "default_type": "dissolve",
+    "default_duration_sec": 0.55,
+    "by_shot": {}
+  },
+  "animation": {
+    "engine": "opencv",
+    "default_motion": "zoom_in",
+    "zoom_factor": 1.08,
+    "easing": "smootherstep",
+    "oversample": 2,
+    "interpolation": "cubic"
+  },
+  "subtitles": {
+    "enabled": true,
+    "burn_in": true,
+    "output_srt": "build/subtitles.srt",
+    "max_chars_per_line": 12,
+    "font_name": "PingFang SC",
+    "font_size": 80,
+    "primary_colour": "&H00FFFFFF",
+    "outline_colour": "&H99000000",
+    "outline": 2,
+    "shadow": 0.5,
+    "alignment": 2,
+    "margin_v": 100,
+    "margin_l": 45,
+    "margin_r": 45
+  },
+  "audio": {
+    "narration_volume": 1,
+    "background_music": null,
+    "sound_effects": []
+  },
+  "output": "build/final.mp4",
+  "tts": {
+    "backend": "cli",
+    "cli_path": "yovoice",
+    "model": "index-2.5-q8",
+    "voices": {
+      "voice_narrator": {
+        "reference": "assets/reference/narrator.wav"
+      },
+      "voice_001": {
+        "reference": "assets/reference/voice_001.wav"
+      }
+    },
+    "text_dir": "build/tts_text",
+    "event_output_dir": "assets/voice_events",
+    "output_dir": "assets/voice",
+    "timeout_sec": 1800,
+    "retries": 0,
+    "data_dir": null,
+    "serve": {
+      "base_url": "http://127.0.0.1:8080",
+      "token_env": "YOVOICE_API_TOKEN",
+      "request_timeout_sec": 30,
+      "generation_timeout_sec": 1800,
+      "queue_wait_timeout_sec": 1800,
+      "poll_interval_sec": 3,
+      "busy_retry_interval_sec": 3
+    },
+    "defaults": {
+      "emotion_weight": 0.6,
+      "speed": 1
+    }
+  },
+  "video_generation": {
+    "enabled": true,
+    "model": "wan2.6-i2v-flash",
+    "region": "cn-beijing",
+    "workspace_id_env": "DASHSCOPE_WORKSPACE_ID",
+    "api_key_env": "DASHSCOPE_API_KEY",
+    "base_url": "",
+    "resolution": "720P",
+    "audio": false,
+    "prompt_extend": false,
+    "watermark": false,
+    "default_duration_sec": 5,
+    "poll_interval_sec": 10,
+    "timeout_sec": 1800,
+    "request_timeout_sec": 60,
+    "download_timeout_sec": 180,
+    "max_project_cost_rmb": 20,
+    "estimated_cost_per_second_rmb": null,
+    "max_video_shots": 3,
+    "max_video_ratio": 0.3,
+    "fallback_to_image": false,
+    "state_file": "build/wan_video_jobs.json"
+  }
+}

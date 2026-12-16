@@ -1,0 +1,102 @@
+{
+  "video": {
+    "label": "视频画布"
+  },
+  "subtitles": {
+    "label": "字幕"
+  },
+  "tts": {
+    "label": "配音"
+  },
+  "video_generation": {
+    "label": "图生视频"
+  },
+  "animation": {
+    "label": "运镜"
+  },
+  "audio": {
+    "label": "混音"
+  },
+  "transitions": {
+    "label": "转场"
+  },
+  "timing": {
+    "label": "时序"
+  },
+  "width": {
+    "label": "宽度"
+  },
+  "height": {
+    "label": "高度"
+  },
+  "fps": {
+    "label": "帧率"
+  },
+  "fit_mode": {
+    "label": "画面适配"
+  },
+  "enabled": {
+    "label": "启用"
+  },
+  "burn_in": {
+    "label": "烧录字幕"
+  },
+  "font_name": {
+    "label": "字体"
+  },
+  "font_size": {
+    "label": "字号"
+  },
+  "margin_v": {
+    "label": "底边距（像素）"
+  },
+  "max_chars_per_line": {
+    "label": "每行字数"
+  },
+  "emotion_weight": {
+    "label": "情绪强度",
+    "widget": "slider",
+    "step": 0.05
+  },
+  "speed": {
+    "label": "语速",
+    "widget": "slider",
+    "step": 0.05
+  },
+  "pause_after_sec": {
+    "label": "停顿秒数"
+  },
+  "backend": {
+    "label": "运行方式"
+  },
+  "defaults": {
+    "label": "项目默认值"
+  },
+  "voices": {
+    "label": "角色音色"
+  },
+  "reference": {
+    "label": "参考音频"
+  },
+  "voice_id": {
+    "label": "服务音色ID"
+  },
+  "model": {
+    "label": "模型"
+  },
+  "resolution": {
+    "label": "视频分辨率"
+  },
+  "max_video_shots": {
+    "label": "视频镜头上限"
+  },
+  "max_video_ratio": {
+    "label": "视频占比上限"
+  },
+  "output": {
+    "label": "成片路径"
+  },
+  "tail_padding_sec": {
+    "label": "尾部留白（秒）"
+  }
+}

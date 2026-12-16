@@ -1,0 +1,1009 @@
+<script setup lang="ts">
+import { computed, ref, watch, onMounted } from "vue";
+import { ElMessage } from "element-plus";
+import Ajv from "ajv";
+import Fields from "./Fields.vue";
+
+const tabs = [
+  "故事策划",
+  "角色与场景",
+  "分镜编辑",
+  "配音与字幕",
+  "渲染配置",
+  "生产任务",
+  "JSON 与版本",
+];
+const meta = ref<any>(),
+  data = ref<any>(),
+  name = ref(""),
+  revision = ref(""),
+  disk = ref(""),
+  files = ref<string[]>([]),
+  versions = ref<string[]>([]);
+const tab = ref(0),
+  index = ref(0),
+  group = ref("video"),
+  dialog = ref(false),
+  newName = ref(""),
+  template = ref(""),
+  theme = ref(""),
+  age = ref("6–9 岁"),
+  style = ref("水彩绘本"),
+  pref = ref("AI 推荐"),
+  ratio = ref("1:1");
+const s = computed(() => data.value?.story),
+  c = computed(() => data.value?.config),
+  shot = computed(() => s.value?.shots?.[index.value]);
+const dirty = computed(
+  () => !!data.value && disk.value !== JSON.stringify(data.value),
+);
+const log = ref(""),
+  busy = ref(false),
+  server = ref<string[]>([]),
+  local = ref<string[]>([]),
+  pending = ref(false),
+  jsonKey = ref("story"),
+  raw = ref(""),
+  jsonEdited = ref(false);
+const pretty = (x: any) => JSON.stringify(x, null, 2),
+  copy = (x: any) => JSON.parse(JSON.stringify(x));
+const state = computed(() => [...new Set([...local.value, ...server.value])]);
+const videos = computed(() =>
+  s.value.shots.filter((x) => x.visual_mode === "video"),
+);
+const events = computed(() =>
+  s.value.shots.flatMap((x) => x.voice_events || (x.narration ? [x] : [])),
+);
+const ui = computed(() => meta.value.schemas.ui);
+const rules = computed(() => meta.value.schemas.config);
+const controls = computed(() => {
+  const a =
+    meta.value.schemas.story.properties.shots.items.properties.voice_events
+      .items.properties;
+  return {
+    properties: Object.fromEntries(
+      Object.entries(a).filter(
+        ([k]) =>
+          ![
+            "id",
+            "type",
+            "speaker_id",
+            "text",
+            "subtitle_text",
+            "emotion_text",
+          ].includes(k),
+      ),
+    ),
+  };
+});
+const actions = {
+  prepare: "生成配音清单",
+  "tts-plan": "配音预检",
+  tts: "生成配音",
+  "video-plan": "视频预检",
+  video: "生成视频（付费）",
+  validate: "检查素材",
+  render: "合成成片",
+};
+const stamp = ref(Date.now());
+const media = (path: string) =>
+  "/api/media/" +
+  encodeURIComponent(name.value) +
+  "/" +
+  path.split("/").map(encodeURIComponent).join("/") +
+  "?v=" +
+  stamp.value;
+function asset(id: string, folder = "images") {
+  return (
+    files.value.find((f) =>
+      f.startsWith("assets/" + folder + "/" + id + "."),
+    ) || ""
+  );
+}
+function play(id: string) {
+  return asset(id, "voice_events") || asset(id, "voice");
+}
+const checks: any = {};
+async function api(path: string, method = "GET", body?: any) {
+  const r = await fetch("/api/" + path, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Studio": "local" },
+    body: JSON.stringify(body),
+  });
+  const out = await r.json();
+  if (!r.ok) {
+    const msg =
+      typeof out.detail === "string" ? out.detail : pretty(out.detail);
+    ElMessage.error(msg);
+    throw Error(msg);
+  }
+  return out;
+}
+let serial = 0,
+  timer: number;
+watch(
+  data,
+  () => {
+    if (!data.value) return;
+    const n = ++serial;
+    local.value = Object.keys(checks).flatMap((k) =>
+      checks[k](data.value[k])
+        ? []
+        : checks[k].errors.map((e) => k + e.instancePath + " " + e.message),
+    );
+    server.value = [];
+    pending.value = true;
+    clearTimeout(timer);
+    timer = window.setTimeout(async () => {
+      try {
+        let a = await api("check", "POST", data.value);
+        if (n === serial) server.value = a;
+      } catch {
+        if (n === serial) server.value = ["检查服务不可用"];
+      } finally {
+        if (n === serial) pending.value = false;
+      }
+    }, 250);
+  },
+  { deep: true },
+);
+function accept(n: string, r: any) {
+  name.value = n;
+  data.value = r.data;
+  revision.value = r.revision;
+  disk.value = JSON.stringify(r.data);
+  files.value = r.files;
+  versions.value = r.versions;
+  stamp.value = Date.now();
+  jsonEdited.value = false;
+  if (!shot.value) index.value = 0;
+  raw.value = pretty(data.value[jsonKey.value]);
+  if (r.running && !busy.value) listen(r.running);
+}
+function discard() {
+  return (
+    !busy.value &&
+    (!(dirty.value || jsonEdited.value) || confirm("放弃未保存的修改？"))
+  );
+}
+async function open(n: string) {
+  if (!n || !discard()) {
+    (document.querySelector("header select") as HTMLSelectElement).value =
+      name.value;
+    return;
+  }
+  const r = await api("project/" + encodeURIComponent(n));
+  index.value = 0;
+  log.value = "";
+  accept(n, r);
+}
+async function navigatorCopy() {
+  await navigator.clipboard.writeText(
+    (document.querySelector("textarea[readonly]") as HTMLTextAreaElement).value,
+  );
+  ElMessage.success("已复制");
+}
+function wizard() {
+  newName.value = "";
+  theme.value = "";
+  template.value = "";
+  dialog.value = true;
+}
+async function create() {
+  if (!newName.value.trim() || !discard()) return;
+  let d = template.value
+    ? (await api("project/" + encodeURIComponent(template.value))).data
+    : copy(meta.value.template);
+  if (!template.value) {
+    const t = d.story;
+    t.continuity_bible.global_style_lock = style.value + "，无文字";
+    t.project_title = theme.value || newName.value;
+    t.target_audience = age.value;
+    t.style_guide.visual_style = style.value;
+    t.aspect_ratio = ratio.value;
+    const size =
+      ratio.value === "1:1"
+        ? [1024, 1024]
+        : ratio.value === "9:16"
+          ? [1080, 1920]
+          : [1920, 1080];
+    t.visual_plan.image_resolution = size.join("x");
+    d.config.video.width = size[0];
+    d.config.video.height = size[1];
+    t.planning = {
+      theme: theme.value || newName.value,
+      scene_preference: pref.value,
+    };
+    t.shots[0].image_prompt = t.shots[0].image_prompt.replace(
+      "水彩绘本，1:1",
+      style.value + "，" + ratio.value,
+    );
+  }
+  const n = newName.value.trim(),
+    r = await api("project/" + encodeURIComponent(n), "PUT", { data: d });
+  meta.value.projects.push(n);
+  dialog.value = false;
+  tab.value = index.value = 0;
+  log.value = "";
+  accept(n, r);
+}
+async function save() {
+  if (jsonEdited.value) return ElMessage.warning("请先应用 JSON");
+  accept(
+    name.value,
+    await api("project/" + encodeURIComponent(name.value), "PUT", {
+      data: data.value,
+      revision: revision.value,
+    }),
+  );
+  ElMessage.success("已保存到项目目录");
+}
+function navigate(i: number) {
+  if (jsonEdited.value && !confirm("放弃未应用的 JSON？")) return;
+  jsonEdited.value = false;
+  tab.value = i;
+  raw.value = pretty(data.value[jsonKey.value]);
+}
+function apply() {
+  try {
+    const x = JSON.parse(raw.value.replace(/^\s*```json\s*|\s*```\s*$/gi, ""));
+    const k = jsonKey.value;
+    if (!checks[k](x))
+      throw Error(
+        checks[k].errors
+          .map((e) => e.instancePath + " " + e.message)
+          .join("；"),
+      );
+    data.value[k] = x;
+    index.value = 0;
+    jsonEdited.value = false;
+    raw.value = pretty(x);
+    if (k === "story") {
+      syncVoices();
+      const size = x.visual_plan?.image_resolution?.split("x").map(Number);
+      if (size?.length === 2 && size.every(Number.isInteger)) {
+        c.value.video.width = size[0];
+        c.value.video.height = size[1];
+      }
+    }
+    ElMessage.success("已更新草稿，请检查后保存");
+  } catch (e) {
+    ElMessage.error(String(e));
+  }
+}
+function syncVoices() {
+  const t = c.value.tts;
+  t.voices ??= {};
+  for (const v of s.value.voice_cast || [])
+    t.voices[v.id] ??= { reference: "assets/reference/" + v.id + ".wav" };
+}
+async function restore(v: string) {
+  if (!discard()) return;
+  data.value = await api("version/" + encodeURIComponent(name.value) + "/" + v);
+  index.value = 0;
+  jsonEdited.value = false;
+  navigate(6);
+}
+function download(k: string) {
+  let a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob([pretty(data.value[k])], { type: "application/json" }),
+  );
+  a.download = k === "story" ? "story.json" : "render_config.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function uid(arr: any[], prefix: string) {
+  let n = 1;
+  while (arr.some((x) => x.id === prefix + String(n).padStart(3, "0"))) n++;
+  return prefix + String(n).padStart(3, "0");
+}
+function syncName(x: any) {
+  for (const v of s.value.voice_cast || [])
+    if (v.character_id === x.id) v.name = x.name;
+}
+function addCharacter() {
+  let t = s.value,
+    id = uid(t.characters, "char_"),
+    n = "角色" + (t.characters.length + 1);
+  t.characters.push({
+    id,
+    name: n,
+    appearance: "",
+    identity_lock: "",
+    wardrobe_lock: "",
+  });
+  t.voice_cast.push({
+    id: uid(t.voice_cast, "voice_"),
+    name: n,
+    type: "character",
+    character_id: id,
+    voice_description: "",
+  });
+  syncVoices();
+}
+function relink() {
+  s.value.shots.forEach((x, i) => {
+    if (!x.continuity || !i) return;
+    const prev = s.value.shots[i - 1];
+    if (prev.scene_id !== x.scene_id) x.continuity.relation = "location_change";
+    else if (x.continuity.relation === "location_change")
+      x.continuity.relation = "continuous_action";
+  });
+}
+function addShot() {
+  let a = s.value.shots,
+    x = copy(shot.value);
+  x.id = uid(a, "shot_");
+  x.shot_no = a.length + 1;
+  x.title = "新分镜";
+  x.voice_events = [];
+  x.image_prompt = "";
+  x.visual_description = "";
+  if (x.continuity) {
+    x.continuity.from_shot_id = a.at(-1).id;
+    x.continuity.relation =
+      x.scene_id === a.at(-1).scene_id
+        ? "continuous_action"
+        : "location_change";
+  }
+  a.push(x);
+  index.value = a.length - 1;
+}
+function removeShot() {
+  if (s.value.shots.length < 2 || !confirm("移除当前分镜？已有素材会保留。"))
+    return;
+  const [old] = s.value.shots.splice(index.value, 1);
+  index.value = Math.max(0, index.value - 1);
+  if (c.value.transitions?.by_shot) delete c.value.transitions.by_shot[old.id];
+  s.value.shots.forEach((x, i) => {
+    x.shot_no = i + 1;
+    if (!x.continuity) return;
+    x.continuity.from_shot_id = i ? s.value.shots[i - 1].id : null;
+    if (!i) x.continuity.relation = "establishing";
+    x.continuity.context_shot_ids = (
+      x.continuity.context_shot_ids || []
+    ).filter((k) => k !== old.id);
+  });
+  relink();
+}
+function mode(video: boolean) {
+  const x = shot.value,
+    q = x.continuity;
+  if (video === (x.visual_mode === "video")) return;
+  if (video) {
+    q.start_state = q.frame_state;
+    q.end_state = copy(q.frame_state);
+    delete q.frame_state;
+    q.wan_start_frame_source = "shot_keyframe";
+    Object.assign(x, {
+      visual_mode: "video",
+      camera_motion: "none",
+      video_priority: "should",
+      video_duration_sec: 5,
+      video_prompt: "",
+      video_negative_prompt: "变形、闪烁、水印、字幕",
+    });
+  } else {
+    q.frame_state = q.start_state;
+    delete q.start_state;
+    delete q.end_state;
+    delete q.wan_start_frame_source;
+    delete x.video_duration_sec;
+    delete x.video_prompt;
+    delete x.video_negative_prompt;
+    Object.assign(x, {
+      visual_mode: "image",
+      camera_motion: "zoom_in",
+      video_priority: "none",
+    });
+  }
+}
+function addEvent() {
+  let a = shot.value.voice_events,
+    sp = s.value.voice_cast.find((v) => v.type === "narrator");
+  a.push({
+    id: uid(
+      events.value,
+      "voice_" + String(index.value + 1).padStart(3, "0") + "_",
+    ),
+    type: "narration",
+    speaker_id: sp.id,
+    text: "",
+    emotion_text: "自然、平静，客观讲述眼前发生的事情",
+    pause_after_sec: 0.2,
+  });
+}
+function speaker(e: any) {
+  e.type =
+    s.value.voice_cast.find((v) => v.id === e.speaker_id)?.type === "narrator"
+      ? "narration"
+      : "dialogue";
+}
+async function refresh() {
+  let r = await api("project/" + encodeURIComponent(name.value));
+  files.value = r.files;
+  stamp.value = Date.now();
+}
+function listen(id: string) {
+  busy.value = true;
+  log.value = "";
+  const es = new EventSource("/api/log/" + id);
+  es.onmessage = (e) => {
+    const r = JSON.parse(e.data);
+    log.value = (log.value + r.lines.join("\n") + "\n").slice(-32000);
+    if (r.code !== null) {
+      es.close();
+      busy.value = false;
+      log.value += r.code === 0 ? "任务完成" : "任务失败 · " + r.code;
+      refresh();
+    }
+  };
+  es.onerror = () => {
+    es.close();
+    busy.value = false;
+    log.value += "日志连接中断，请刷新项目查看状态";
+  };
+}
+async function run(action: string) {
+  if (
+    action === "video" &&
+    !confirm(
+      "将调用 Wan 生成视频并可能产生费用。请先核对视频预检结果，确认继续？",
+    )
+  )
+    return;
+  if (
+    ["tts", "render"].includes(action) &&
+    !confirm("将运行本地任务并更新生成文件，继续？")
+  )
+    return;
+  busy.value = true;
+  try {
+    listen(
+      await api(
+        "run/" + encodeURIComponent(name.value) + "/" + action,
+        "POST",
+        { revision: revision.value, confirm: action === "video" },
+      ),
+    );
+  } catch {
+    busy.value = false;
+  }
+}
+function updateState(e: Event) {
+  try {
+    shot.value.continuity = JSON.parse((e.target as HTMLTextAreaElement).value);
+  } catch {
+    ElMessage.error("连续性 JSON 未应用，请检查格式");
+  }
+}
+onMounted(async () => {
+  meta.value = await api("meta");
+  const ajv = new Ajv({
+    strict: false,
+    allErrors: true,
+    allowUnionTypes: true,
+  });
+  for (const k of ["story", "config"])
+    checks[k] = ajv.compile(meta.value.schemas[k]);
+  if (meta.value.projects.length)
+    await open(meta.value.projects[0]).catch(() => {});
+  if (!data.value) wizard();
+});
+window.onbeforeunload = (e) => {
+  if (data.value && (dirty.value || jsonEdited.value)) e.preventDefault();
+};
+</script>
+<template>
+  <header>
+    <strong>◈　故事工坊</strong
+    ><select
+      :value="name"
+      @change="open(($event.target as HTMLSelectElement).value)"
+      :disabled="busy"
+    >
+      <option v-for="p in meta?.projects" :key="p">{{ p }}</option></select
+    ><button @click="wizard" :disabled="busy">＋ 新建项目</button
+    ><span class="grow"></span>
+    <template v-if="data"
+      ><small>{{
+        busy
+          ? "任务运行中"
+          : dirty || jsonEdited
+            ? "草稿未保存"
+            : "已与磁盘同步"
+      }}</small
+      ><button @click="open(name)" :disabled="busy">重新加载</button
+      ><button
+        class="primary"
+        @click="save"
+        :disabled="busy || pending || !!state.length || jsonEdited"
+      >
+        保存版本
+      </button></template
+    >
+  </header>
+  <main v-if="data">
+    <div class="line wrap">
+      <div>
+        <small>本地项目　/　{{ name }}</small>
+        <h1>{{ s.project_title || name }}</h1>
+      </div>
+      <span class="grow" /><span class="badge"
+        >{{ s.shots.length }} 镜　·　{{ events.length }} 条配音　·　视频
+        {{ videos.reduce((a, x) => a + x.video_duration_sec, 0) }} 秒</span
+      >
+    </div>
+    <nav>
+      <button
+        v-for="(t, i) in tabs"
+        :key="i"
+        :class="{ active: tab === i }"
+        @click="navigate(i)"
+      >
+        {{ t }}
+      </button>
+    </nav>
+    <details v-if="state.length" class="warn" open>
+      <summary>{{ state.length }} 项待检查</summary>
+      <div v-for="m in state.slice(0, 8)" :key="m">{{ m }}</div>
+    </details>
+    <div v-if="tab === 0" class="split">
+      <section>
+        <h2>故事蓝图</h2>
+        <label>片名</label><input v-model="s.project_title" />
+        <div class="fields">
+          <div>
+            <label>目标年龄</label><input v-model="s.target_audience" />
+          </div>
+          <div>
+            <label>目标时长（秒）</label
+            ><input type="number" v-model.number="s.target_duration_sec" />
+          </div>
+        </div>
+        <template v-if="s.visual_plan"
+          ><div class="fields">
+            <div>
+              <label>视频镜头上限</label
+              ><input
+                type="number"
+                v-model.number="s.visual_plan.max_video_shots"
+              />
+            </div>
+            <div>
+              <label>视频占比上限（0–1）</label
+              ><input
+                type="number"
+                step=".05"
+                v-model.number="s.visual_plan.max_video_ratio"
+              />
+            </div></div></template
+        ><template v-if="s.style_guide"
+          ><label>视觉风格</label><input v-model="s.style_guide.visual_style"
+        /></template>
+        <template v-if="s.planning"
+          ><label>创意主题</label><input v-model="s.planning.theme" /><label
+            >场景偏好</label
+          ><select v-model="s.planning.scene_preference">
+            <option>紧凑 1–2 个</option>
+            <option>均衡 3–4 个</option>
+            <option>丰富 5 个以上</option>
+            <option>AI 推荐</option>
+          </select></template
+        ><label>故事正文</label
+        ><textarea rows="9" v-model="s.story_text"></textarea>
+      </section>
+      <section>
+        <h2>交互式策划</h2>
+        <p>
+          复制仓库中的策划提示词，到对话模型中逐步确认蓝图。将生成的完整
+          story.json 粘贴至「JSON 与版本」中应用。当前分镜不会随正文自动重写。
+        </p>
+        <textarea
+          rows="8"
+          readonly
+          :value="
+            meta.prompt +
+            '\n本次创作要求：' +
+            pretty({
+              主题: s.planning?.theme || s.project_title,
+              场景: s.planning?.scene_preference || 'AI 推荐',
+              年龄: s.target_audience,
+              时长: s.target_duration_sec,
+              画幅: s.aspect_ratio,
+              视觉: s.style_guide?.visual_style,
+              预算: s.visual_plan?.max_video_shots,
+            })
+          "
+          @focus="($event.target as HTMLTextAreaElement).select()"
+        ></textarea>
+        <button @click="navigatorCopy">复制策划提示词</button
+        ><button
+          @click="
+            jsonKey = 'story';
+            navigate(6);
+          "
+        >
+          导入故事 JSON
+        </button>
+      </section>
+    </div>
+    <div v-if="tab === 1" class="split">
+      <section>
+        <div class="line">
+          <h2>角色设定</h2>
+          <button v-if="s.voice_cast && s.characters" @click="addCharacter">
+            ＋ 角色
+          </button>
+        </div>
+        <div v-for="x in s.characters" :key="x.id" class="panel">
+          <small>{{ x.id }}</small
+          ><template
+            v-for="k in [
+              'name',
+              'appearance',
+              'identity_lock',
+              'wardrobe_lock',
+              'personality',
+              'identity_prompt',
+            ]"
+            :key="k"
+            ><label>{{ k }}</label
+            ><input v-model="x[k]" @change="syncName(x)"
+          /></template>
+        </div>
+      </section>
+      <section>
+        <div class="line">
+          <h2>空间与光线</h2>
+          <button
+            @click="
+              s.scenes.push({ id: uid(s.scenes, 'scene_'), name: '新场景' })
+            "
+          >
+            ＋ 场景
+          </button>
+        </div>
+        <div v-for="x in s.scenes" :key="x.id" class="panel">
+          <small>{{ x.id }}</small
+          ><template
+            v-for="k in [
+              'name',
+              'description',
+              'spatial_layout',
+              'lighting',
+              'time_weather',
+            ]"
+            :key="k"
+            ><label>{{ k }}</label
+            ><input v-model="x[k]"
+          /></template>
+        </div>
+      </section>
+    </div>
+    <div v-if="tab === 2 || tab === 3" class="editor">
+      <section class="rail">
+        <div class="line">
+          <h2>分镜</h2>
+          <button v-if="s.schema_version === '3.1'" @click="addShot">
+            ＋ 新镜头
+          </button>
+        </div>
+        <button
+          class="tile"
+          v-for="(x, i) in s.shots"
+          :key="x.id"
+          :class="{ active: index === i }"
+          @click="index = Number(i)"
+        >
+          <img v-if="asset(x.id)" :src="media(asset(x.id))" /><span
+            v-else
+            class="num"
+            >{{ String(+i + 1).padStart(2, "0") }}</span
+          >
+          <span
+            >{{ x.title || x.id
+            }}<small
+              >{{ x.visual_mode === "video" ? "视频" : "图片" }} ·
+              {{ x.voice_events?.length ?? 1 }} 条配音</small
+            ></span
+          >
+        </button>
+      </section>
+      <section :key="shot.id">
+        <div class="line">
+          <h2>{{ shot.title }}</h2>
+          <small>{{ shot.id }}</small>
+        </div>
+        <template v-if="tab === 2">
+          <video
+            v-if="asset(shot.id, 'videos')"
+            controls
+            :src="media(asset(shot.id, 'videos'))"
+          /><img
+            class="preview"
+            v-else-if="asset(shot.id)"
+            :src="media(asset(shot.id))"
+          />
+          <label>标题</label><input v-model="shot.title" /><label>场景</label
+          ><select v-model="shot.scene_id" @change="relink">
+            <option v-for="x in s.scenes" :key="x.id" :value="x.id">
+              {{ x.name }}
+            </option>
+          </select>
+          <label>画面描述</label
+          ><textarea v-model="shot.visual_description" /><label
+            >图片提示词</label
+          ><textarea v-model="shot.image_prompt" rows="5" />
+          <template v-if="shot.continuity"
+            ><div class="line">
+              <button
+                :class="{ active: shot.visual_mode === 'image' }"
+                @click="mode(false)"
+              >
+                静态图片</button
+              ><button
+                :class="{ active: shot.visual_mode === 'video' }"
+                @click="mode(true)"
+              >
+                图生视频
+              </button>
+            </div>
+            <template v-if="shot.visual_mode === 'video'"
+              ><label>时长（2–15 秒）</label
+              ><input
+                type="number"
+                v-model.number="shot.video_duration_sec"
+              /><label>视频提示词</label
+              ><textarea v-model="shot.video_prompt" /><label>负面提示词</label
+              ><textarea v-model="shot.video_negative_prompt" />
+            </template>
+            <label>连续性 · continuity</label
+            ><textarea
+              rows="10"
+              class="mono"
+              :value="pretty(shot.continuity)"
+              @change="updateState"
+            />
+          </template>
+          <label>预计秒数（静默镜头使用）</label
+          ><input
+            type="number"
+            v-model.number="shot.estimated_seconds"
+          /><button
+            class="link"
+            v-if="s.schema_version === '3.1' && s.shots.length > 1"
+            @click="removeShot"
+          >
+            移除分镜
+          </button></template
+        >
+        <template v-else>
+          <div class="line wrap">
+            <small v-for="v in s.voice_cast" :key="v.id"
+              >{{ v.name }} ×
+              {{ events.filter((e) => e.speaker_id === v.id).length }}</small
+            >
+          </div>
+          <audio v-if="play(shot.id)" :src="media(play(shot.id))" controls />
+          <template v-if="shot.voice_events && s.voice_cast">
+            <div v-for="(e, i) in shot.voice_events" :key="e.id" class="panel">
+              <div class="line">
+                <small>{{ e.id }}</small
+                ><button class="link" @click="shot.voice_events.splice(i, 1)">
+                  移除
+                </button>
+              </div>
+              <select v-model="e.speaker_id" @change="speaker(e)">
+                <option v-for="v in s.voice_cast" :value="v.id" :key="v.id">
+                  {{ v.name }}
+                </option>
+              </select>
+              <label>朗读文本</label><textarea v-model="e.text" /><label
+                >情绪及原因 · emotion_text</label
+              ><textarea v-model="e.emotion_text" /><label
+                >字幕简写（选填）</label
+              ><input v-model="e.subtitle_text" />
+              <Fields
+                :schema="controls"
+                :ui="ui"
+                :obj="e"
+                :defaults="c.tts.defaults"
+              />
+              <audio v-if="play(e.id)" :src="media(play(e.id))" controls />
+            </div>
+            <button @click="addEvent">＋ 语音事件</button></template
+          >
+          <template v-else
+            ><label>旧版旁白</label
+            ><textarea v-model="shot.narration" rows="5" />
+          </template>
+          <button
+            @click="
+              group = 'subtitles';
+              navigate(4);
+            "
+          >
+            字幕样式</button
+          ><button
+            @click="
+              group = 'tts';
+              navigate(4);
+            "
+          >
+            音色与默认值
+          </button>
+        </template>
+      </section>
+    </div>
+    <div v-if="tab === 4" class="editor">
+      <section class="rail">
+        <h2>渲染配置</h2>
+        <button
+          class="tile"
+          v-for="(_, k) in rules.properties"
+          :key="k"
+          @click="group = String(k)"
+          :class="{ active: group === k }"
+        >
+          {{ ui[k]?.label || k }}
+        </button>
+      </section>
+      <section :key="group">
+        <h2>{{ ui[group]?.label || group }}</h2>
+        <p>修改当前项目的 render_config.json。配置中的路径相对于项目根目录。</p>
+        <Fields
+          v-if="rules.properties[group].properties && c[group]"
+          :obj="c[group]"
+          :schema="rules.properties[group]"
+          :ui="ui"
+        />
+        <Fields
+          v-else
+          :obj="c"
+          :schema="{ properties: { [group]: rules.properties[group] } }"
+          :ui="ui"
+        />
+      </section>
+    </div>
+    <div v-if="tab === 5" class="split">
+      <section>
+        <div class="line">
+          <h2>素材检查</h2>
+          <button @click="refresh">重新扫描</button>
+        </div>
+        <p>
+          在外部生成图片后放入 assets/images/，文件名使用分镜
+          ID。扫描仅检查非空文件，解码检查请运行「检查素材」。
+        </p>
+        <div v-for="x in s.shots" :key="x.id" class="panel">
+          <b>{{ x.id }} · {{ x.title }}</b>
+          <p>
+            图片 {{ asset(x.id) ? "✓" : "缺失" }}　{{
+              x.visual_mode === "video"
+                ? asset(x.id, "videos")
+                  ? "视频 ✓"
+                  : "视频缺失"
+                : ""
+            }}　音轨 {{ play(x.id) ? "✓" : "缺失" }}
+          </p>
+          <small v-for="e in x.voice_events" :key="e.id"
+            >{{ e.id }} {{ play(e.id) ? "✓" : "待生成" }}　</small
+          >
+        </div>
+        <p v-for="(v, id) in c.tts.voices" :key="id">
+          {{ id }} · {{ v.reference || v.voice_id }}
+          {{
+            files.includes(v.reference) ||
+            (c.tts.backend === "serve" && v.voice_id)
+              ? "✓"
+              : "待配置"
+          }}
+        </p>
+        <p
+          v-for="file in [
+            'build/tts_manifest.json',
+            'build/voice_timeline.json',
+            c.subtitles?.output_srt || 'build/subtitles.srt',
+            c.output || 'build/final.mp4',
+          ]"
+          :key="file"
+        >
+          {{ file }} {{ files.includes(file) ? "✓" : "待生成" }}
+        </p>
+      </section>
+      <section>
+        <h2>生产任务</h2>
+        <p>
+          {{
+            dirty ? "请先保存项目。" : "任务按磁盘配置串行执行。"
+          }}视频预检不会提交生成任务。字幕在合成阶段生成。
+        </p>
+        <div class="line wrap">
+          <button
+            v-for="(v, k) in actions"
+            :key="k"
+            @click="run(String(k))"
+            :class="{ primary: k === 'render' }"
+            :disabled="busy || dirty || pending || !!state.length"
+          >
+            {{ v }}
+          </button>
+        </div>
+        <pre>{{ log || "等待运行任务" }}</pre>
+        <video
+          v-if="files.includes(c.output)"
+          controls
+          :src="media(c.output)"
+        />
+      </section>
+    </div>
+    <section v-if="tab === 6">
+      <div class="line wrap">
+        <select
+          style="width: 200px"
+          :disabled="jsonEdited"
+          v-model="jsonKey"
+          @change="navigate(6)"
+        >
+          <option value="story">story.json</option>
+          <option value="config">render_config.json</option>
+        </select>
+        <button @click="apply" class="primary">应用 JSON</button
+        ><button @click="navigate(6)">重置编辑框</button
+        ><button
+          :disabled="jsonEdited || !!state.length || pending"
+          @click="download(jsonKey)"
+        >
+          下载当前文件
+        </button>
+      </div>
+      <textarea
+        class="mono"
+        rows="20"
+        v-model="raw"
+        @input="jsonEdited = true"
+      />
+      <h2>历史版本</h2>
+      <p>每次覆盖前备份两个 JSON。恢复只加载为草稿，不回滚媒体文件。</p>
+      <button v-for="v in versions" :key="v" @click="restore(v)">
+        {{ new Date(Number(v) / 1e6).toLocaleString() }}
+      </button>
+    </section>
+  </main>
+  <el-dialog v-model="dialog" title="新建本地项目" width="min(92vw,560px)">
+    <label>项目目录名</label><input v-model="newName" /><label>复用模板</label
+    ><select v-model="template">
+      <option value="">从绘本样例开始</option>
+      <option v-for="x in meta?.projects" :key="x">{{ x }}</option>
+    </select>
+    <template v-if="!template"
+      ><label>故事主题</label><input v-model="theme" /><label>年龄</label
+      ><input v-model="age" /><label>场景偏好</label
+      ><select v-model="pref">
+        <option>紧凑 1–2 个</option>
+        <option>均衡 3–4 个</option>
+        <option>丰富 5 个以上</option>
+        <option>AI 推荐</option>
+      </select>
+      <label>视觉风格</label
+      ><select v-model="style">
+        <option>水彩绘本</option>
+        <option>2D 数字卡通</option>
+        <option>剪纸拼贴</option>
+        <option>彩铅手绘</option>
+      </select>
+      <label>画幅</label
+      ><select v-model="ratio">
+        <option>1:1</option>
+        <option>9:16</option>
+        <option>16:9</option>
+      </select></template
+    >
+    <p>仅创建配置与素材目录。样例正文及分镜可在策划后替换。</p>
+    <button @click="create" class="primary" :disabled="!newName.trim()">
+      创建项目
+    </button></el-dialog
+  >
+</template>

@@ -1,5 +1,7 @@
 # AI 故事阅读短视频平台 V8（混合图片 / Wan 视频 + 多角色 YoVoice TTS）
 
+> 本地可视化工作台：运行 `bash web/start.sh --setup`，然后打开 [127.0.0.1:8000](http://127.0.0.1:8000)。详见[工作台使用与维护](web/README.md)。
+
 V8 在 V7 基础上增加多角色旁白/对白：一个视觉分镜可以包含多个有序语音事件，每个事件独立选择说话人和参考音色，分别生成原始 WAV，再按实际音频时长组装为分镜语音轨道。CLI 与 serve 两种 YoVoice 后端共享同一套任务清单和音色配置。
 
 本项目的 TTS 仅采用 IndexTTS 2.5 Q8。每个声音角色固定映射一份参考音频；每条语音事件可独立设置 `emotion_text`、`emotion_weight` 和 `speed`，未指定的数值使用 `render_config.json` 中的项目默认值。CLI 与 serve 共用同一套事件清单和音色配置，不再适配其他 TTS 模型。

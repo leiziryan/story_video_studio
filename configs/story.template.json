@@ -1,0 +1,155 @@
+{
+  "schema_version": "3.1",
+  "project_title": "森林里的小灯",
+  "language": "zh-CN",
+  "target_audience": "6–9 岁",
+  "target_duration_sec": 10,
+  "aspect_ratio": "1:1",
+  "story_text": "小兔在林间发现一盏灯，决定把它送回家。",
+  "visual_plan": {
+    "strategy": "hybrid_image_video",
+    "image_resolution": "1024x1024",
+    "video_model": "wan2.6-i2v-flash",
+    "video_resolution": "720P",
+    "video_audio": false,
+    "default_video_duration_sec": 5,
+    "max_video_shots": 3,
+    "max_video_ratio": 0.3,
+    "selection_rationale": "以静态图和缓慢推镜表现发现灯笼的瞬间"
+  },
+  "style_guide": {
+    "writing_style": "短句，温柔旁白",
+    "visual_style": "水彩绘本",
+    "color_palette": "浅绿与暖黄",
+    "lighting_style": "清晨左上暖光",
+    "continuity_rules": [
+      "小兔一直穿蓝色背带裤"
+    ]
+  },
+  "continuity_bible": {
+    "global_style_lock": "水彩绘本，柔和笔触，无文字",
+    "character_identity_rules": [
+      "白色绒毛，粉色耳尖"
+    ],
+    "scene_geography_rules": [
+      "左侧大树，右侧小路"
+    ],
+    "prop_state_rules": [
+      "小灯由右手提着"
+    ],
+    "screen_direction_rules": [
+      "小兔朝右"
+    ],
+    "editing_rules": [
+      "沿小路方向保持机位"
+    ]
+  },
+  "characters": [
+    {
+      "id": "char_001",
+      "name": "小兔",
+      "appearance": "长耳朵的白兔",
+      "wardrobe_lock": "蓝色背带裤",
+      "identity_lock": "白色绒毛，粉色耳尖",
+      "relative_scale": "比灯笼高一倍",
+      "identity_prompt": "穿蓝色背带裤的小白兔",
+      "personality": "善良而好奇",
+      "role": "主角"
+    }
+  ],
+  "voice_cast": [
+    {
+      "id": "voice_narrator",
+      "type": "narrator",
+      "name": "旁白",
+      "voice_description": "温柔、清晰、富有故事感的成年讲述者"
+    },
+    {
+      "id": "voice_001",
+      "type": "character",
+      "character_id": "char_001",
+      "name": "小兔",
+      "voice_description": "清脆活泼的童声"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "scene_001",
+      "name": "森林小路",
+      "description": "林间弯曲的小路",
+      "spatial_layout": "左侧大树，右侧小路",
+      "time_weather": "晴朗的清晨",
+      "lighting": "左上暖光",
+      "continuity_landmarks": [
+        "左侧大树"
+      ],
+      "visual_notes": "浅绿和暖黄"
+    }
+  ],
+  "shots": [
+    {
+      "id": "shot_001",
+      "shot_no": 1,
+      "scene_id": "scene_001",
+      "title": "发现小灯",
+      "visual_mode": "image",
+      "video_priority": "none",
+      "visual_description": "小兔提起小灯",
+      "image_prompt": "水彩绘本，1:1，森林小路左侧大树下，穿蓝色背带裤的小白兔用右手提起小灯，左上暖光，无文字",
+      "camera_motion": "zoom_in",
+      "transition_in": {
+        "type": "dissolve",
+        "duration_sec": 0.45
+      },
+      "continuity": {
+        "from_shot_id": null,
+        "relation": "establishing",
+        "frame_state": {
+          "characters": [
+            {
+              "character_id": "char_001",
+              "screen_position": "画面左侧",
+              "pose": "站立，右手提着小灯",
+              "facing": "朝向画面右侧",
+              "expression": "警觉"
+            }
+          ],
+          "props": [
+            "小灯由角色右手提着，内容完整"
+          ],
+          "environment": "森林小路，清晨，暖色阳光从画面左上方照射"
+        },
+        "screen_direction": "static",
+        "camera_axis": "角色运动轴线的南侧机位",
+        "context_shot_ids": [],
+        "must_match": [
+          "角色服装不变",
+          "小灯仍在角色右手",
+          "森林固定地标位置不变"
+        ]
+      },
+      "voice_events": [
+        {
+          "id": "voice_001_001",
+          "type": "narration",
+          "speaker_id": "voice_narrator",
+          "text": "小兔在林间发现了一盏小灯。",
+          "emotion_text": "自然、平静，没有明显强烈情绪，客观讲述眼前发生的事情",
+          "pause_after_sec": 0.2
+        },
+        {
+          "id": "voice_001_002",
+          "type": "dialogue",
+          "speaker_id": "voice_001",
+          "text": "我来送你回家吧！",
+          "emotion_text": "开心、兴奋，对一起出发充满期待，心情明亮愉快",
+          "emotion_weight": 0.75,
+          "speed": 1.08,
+          "pause_after_sec": 0
+        }
+      ],
+      "estimated_seconds": 10,
+      "sfx_suggestion": ""
+    }
+  ]
+}
