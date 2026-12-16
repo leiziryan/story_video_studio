@@ -52,7 +52,7 @@ const videos = computed(() =>
   s.value.shots.filter((x) => x.visual_mode === "video"),
 );
 const events = computed(() =>
-  s.value.shots.flatMap((x) => x.voice_events || (x.narration ? [x] : [])),
+  s.value.shots.flatMap((x) => x.voice_events ?? []),
 );
 const ui = computed(() => meta.value.schemas.ui);
 const rules = computed(() => meta.value.schemas.config);
@@ -706,7 +706,7 @@ window.onbeforeunload = (e) => {
             >{{ x.title || x.id
             }}<small
               >{{ x.visual_mode === "video" ? "视频" : "图片" }} ·
-              {{ x.voice_events?.length ?? 1 }} 条配音</small
+              {{ x.voice_events?.length ?? 0 }} 条配音</small
             ></span
           >
         </button>
@@ -815,10 +815,6 @@ window.onbeforeunload = (e) => {
             </div>
             <button @click="addEvent">＋ 语音事件</button></template
           >
-          <template v-else
-            ><label>旧版旁白</label
-            ><textarea v-model="shot.narration" rows="5" />
-          </template>
           <button
             @click="
               group = 'subtitles';

@@ -36,8 +36,18 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(result.status_code, 200, result.text)
         self.rev = result.json()["revision"]
 
-    def test_legacy_demo(self):
-        self.assertEqual(studio.errors(studio.load(studio.ROOT / "projects/demo")), [])
+    def test_demo_voice_events(self):
+        demo = studio.load(studio.ROOT / "projects/demo")
+        self.assertEqual(studio.errors(demo), [])
+        self.assertEqual(len(studio.flatten_voice_events(demo["story"])), 8)
+
+    def test_voice_events_required_even_without_schema_version(self):
+        self.data["story"].pop("schema_version")
+        shot = self.data["story"]["shots"][0]
+        del shot["voice_events"]
+        self.assertIn("voice_events", str(self.client.post("/api/check", json=self.data).json()))
+        shot["voice_events"] = []
+        self.assertEqual(studio.errors(self.data), [])
 
     def test_versions_and_conflicts(self):
         self.data["story"]["project_title"] = "第二版"

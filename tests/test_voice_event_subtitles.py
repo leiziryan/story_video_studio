@@ -7,12 +7,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from common import ProjectError
 from subtitle_builder import build_srt
 
 
 class VoiceEventSubtitleTests(unittest.TestCase):
     def test_subtitles_use_exact_event_offsets_and_speaker_names_when_enabled(self):
-        shots = [{"id": "shot_001", "voice_events": []}]
         timeline = {
             "shot_001": {
                 "events": [
@@ -30,7 +30,7 @@ class VoiceEventSubtitleTests(unittest.TestCase):
             }
         }
         srt = build_srt(
-            shots, {"shot_001": 5.0}, {"shot_001": 4.0},
+            [{"id": "shot_001", "voice_events": timeline["shot_001"]["events"]}], {"shot_001": 5.0},
             {"max_chars_per_line": 12, "show_speaker_name": True},
             timeline,
         )
@@ -39,10 +39,16 @@ class VoiceEventSubtitleTests(unittest.TestCase):
         self.assertIn("哥哥 前面有条河", srt)
         self.assertIn("弟弟 我们怎么过去呀", srt)
 
+    def test_missing_or_stale_timeline_is_rejected(self):
+        shots = [{"id": "shot_001", "voice_events": [{"id": "voice_001", "text": "你好"}]}]
+        for timeline in [{}, {"shot_001": {"events": [{"id": "other", "duration_sec": 2}]}}]:
+            with self.subTest(timeline=timeline), self.assertRaisesRegex(ProjectError, "时间轴"):
+                build_srt(shots, {"shot_001": 0.0}, {}, timeline)
+
     def test_silent_voice_timeline_creates_no_subtitles(self):
         srt = build_srt(
             [{"id": "shot_001", "voice_events": []}],
-            {"shot_001": 0.0}, {"shot_001": 3.0},
+            {"shot_001": 0.0},
             {"max_chars_per_line": 12},
             {"shot_001": {"events": []}},
         )

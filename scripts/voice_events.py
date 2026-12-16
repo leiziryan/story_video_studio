@@ -1,4 +1,4 @@
-"""Normalize modern voice-event stories and legacy per-shot narration.
+"""Validate story voice casts and ordered voice events.
 
 The story schema deliberately contains speaker identities and dialogue text only.
 Local TTS assets and model settings live in render_config.json.
@@ -69,11 +69,9 @@ def resolve_event_tts_controls(
 
 
 def get_voice_cast(story: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    raw_cast = story.get("voice_cast", [])
-    if raw_cast is None:
-        raw_cast = []
-    if not isinstance(raw_cast, list):
-        raise ProjectError("voice_cast 必须是数组")
+    raw_cast = story.get("voice_cast")
+    if not isinstance(raw_cast, list) or not raw_cast:
+        raise ProjectError("voice_cast 必须是非空数组")
 
     cast: dict[str, dict[str, Any]] = {}
     for index, item in enumerate(raw_cast, start=1):
@@ -93,14 +91,6 @@ def get_voice_cast(story: dict[str, Any]) -> dict[str, dict[str, Any]]:
             raise ProjectError(f"角色声音 {speaker_id} 必须提供 character_id")
         cast[speaker_id] = dict(item)
 
-    # Legacy stories have no voice_cast. They are treated as one narrator.
-    if not cast:
-        cast["voice_narrator"] = {
-            "id": "voice_narrator",
-            "type": "narrator",
-            "name": "旁白",
-            "voice_description": "",
-        }
     if not any(item.get("type") == "narrator" for item in cast.values()):
         raise ProjectError("voice_cast 必须至少包含一个 type=narrator 的声音角色")
     return cast
@@ -110,7 +100,7 @@ def flatten_voice_events(
     story: dict[str, Any],
     selected_shot_ids: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return validated events in shot/event order; adapt legacy narration."""
+    """Return validated events in shot/event order."""
     shots = story.get("shots")
     if not isinstance(shots, list) or not shots:
         raise ProjectError("story.json 中 shots 必须是非空数组")
@@ -138,21 +128,6 @@ def flatten_voice_events(
             continue
 
         raw_events = shot.get("voice_events")
-        if raw_events is None:
-            narration = str(shot.get("narration", "")).strip()
-            if not narration:
-                raise ProjectError(f"分镜 {shot_id} 缺少 voice_events 或旧版 narration")
-            narrator_ids = [key for key, value in cast.items() if value.get("type") == "narrator"]
-            if not narrator_ids:
-                raise ProjectError("旧版 narration 需要 voice_cast 中至少一个 narrator")
-            raw_events = [{
-                "id": f"{shot_id}_narration",
-                "type": "narration",
-                "speaker_id": narrator_ids[0],
-                "text": narration,
-                "emotion_text": "自然、平静，吐字清晰，语气亲切。",
-                "pause_after_sec": 0,
-            }]
         if not isinstance(raw_events, list):
             raise ProjectError(f"分镜 {shot_id}.voice_events 必须是数组")
 

@@ -279,7 +279,13 @@ class YoVoiceServeClientTests(unittest.TestCase):
         self.assertEqual(self.server.requests[1]["speed"], 1.18)
 
     def test_generate_tts_dispatches_to_serve_backend(self):
-        story = {"shots": [{"id": "shot_001", "narration": "你好，欢迎来到森林。"}]}
+        story = {
+            "voice_cast": [{"id": "voice_narrator", "type": "narrator", "name": "旁白"}],
+            "shots": [{"id": "shot_001", "voice_events": [{
+                "id": "voice_001_001", "type": "narration", "speaker_id": "voice_narrator",
+                "text": "你好，欢迎来到森林。", "emotion_text": "自然、平静，亲切地欢迎来访的朋友",
+            }]}],
+        }
         (self.project / "story.json").write_text(
             json.dumps(story, ensure_ascii=False), encoding="utf-8"
         )
@@ -333,11 +339,11 @@ class YoVoiceServeClientTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(
-            (self.project / "assets" / "voice_events" / "shot_001_narration.wav").is_file()
+            (self.project / "assets" / "voice_events" / "voice_001_001.wav").is_file()
         )
         self.assertTrue((self.project / "assets" / "voice" / "shot_001.wav").is_file())
         self.assertEqual(self.server.requests[0]["mode"], "text")
-        self.assertEqual(self.server.requests[0]["emotionText"], "自然、平静，吐字清晰，语气亲切。")
+        self.assertEqual(self.server.requests[0]["emotionText"], story["shots"][0]["voice_events"][0]["emotion_text"])
         self.assertEqual(self.server.requests[0]["emotionStrength"], 0.6)
         self.assertEqual(self.server.requests[0]["speed"], 1.0)
 

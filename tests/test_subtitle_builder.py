@@ -10,6 +10,15 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from subtitle_builder import build_srt, split_semantic_segments  # noqa: E402
 
 
+def event_srt(text, start):
+    event = {"id": "voice_001_001", "text": text}
+    return build_srt(
+        [{"id": "shot_001", "voice_events": [event]}],
+        {"shot_001": start}, {"max_chars_per_line": 16},
+        {"shot_001": {"events": [{**event, "duration_sec": 8.0, "start_sec": 0.0}]}},
+    )
+
+
 class SemanticSubtitleTests(unittest.TestCase):
     def test_splits_at_punctuation_but_displays_no_punctuation(self):
         text = "清晨，小老鼠醒来了。它背上小包，准备去探险！"
@@ -22,26 +31,12 @@ class SemanticSubtitleTests(unittest.TestCase):
             self.assertFalse(any(unicodedata.category(char).startswith("P") for char in segment))
 
     def test_old_line_width_config_is_capped_for_portrait_video(self):
-        srt = build_srt(
-            [{"id": "shot_001", "narration": "一二三四五六七八九十一二三四五六七八"}],
-            {"shot_001": 0.0},
-            {"shot_001": 8.0},
-            {"max_chars_per_line": 16},
-        )
+        srt = event_srt("一二三四五六七八九十一二三四五六七八", 0.0)
         cue_text = srt.split("\n", 2)[2].strip()
         self.assertTrue(all(len(line) <= 12 for line in cue_text.splitlines()))
 
-    def test_generates_plain_srt_on_global_timeline_without_alignment_files(self):
-        shots = [{
-            "id": "shot_001",
-            "narration": "清晨，小老鼠醒来了。它背上小包，准备去探险！",
-        }]
-        srt = build_srt(
-            shots,
-            {"shot_001": 3.0},
-            {"shot_001": 8.0},
-            {"max_chars_per_line": 16},
-        )
+    def test_generates_plain_srt_on_global_timeline_with_event_timing(self):
+        srt = event_srt("清晨，小老鼠醒来了。它背上小包，准备去探险！", 3.0)
         blocks = [block for block in srt.strip().split("\n\n") if block]
         self.assertEqual(len(blocks), 4)
         self.assertTrue(blocks[0].endswith("清晨"))

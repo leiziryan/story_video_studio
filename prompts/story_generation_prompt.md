@@ -297,7 +297,7 @@ Agent 必须按以下流程工作：
 
 ### 分镜内声音事件 voice_events
 
-每个 shot 必须输出 `voice_events` 数组。数组顺序就是该分镜的语音播放顺序。不要再把 `narration` 作为新格式的主要配音字段。
+每个 shot 必须输出 `voice_events` 数组。数组顺序就是该分镜的语音播放顺序。
 
 每个事件必须提供：
 - `id`：全片唯一的语音事件 ID，例如 `voice_003_001`。
@@ -510,7 +510,6 @@ Agent 必须按以下流程工作：
 - 每个 voice_event 的 ID 在全片唯一，speaker_id 必须引用已定义的 voice_cast ID。
 - narration 事件只能引用 narrator；dialogue 事件只能引用 character，并且角色必须在 characters 中存在。
 - text 必须是实际朗读文本；pause_after_sec 必须在 0-3 秒内；不得输出虚构时长或绝对时间戳。
-- 新格式不再输出 shot.narration；不要同时把相同内容复制到 narration 和 voice_events，避免重复配音。
 
 ### 视觉与全局字段自检
 
@@ -526,7 +525,7 @@ Agent 必须按以下流程工作：
 10. Continuity 是文本状态约束。图片生成 Agent 必须读取完整 story.json 的相关结构化字段，但不读取/上传前序镜头图片；T2I 正常只接收当前镜头完整的 `image_prompt`，必要时仅补充缺失的短约束。
 11. 视频镜头数量不得超过 `max_video_shots`，也不得超过总镜头数的 30%（按向下取整规则）；用户预算为 0 时所有镜头必须为 image。
 12. `video_priority` 只能为 `must`、`should`、`optional`、`none`，且不能突破视频预算。
-13. 新格式不输出 `narration`；旁白和对白统一使用 `voice_events`，画面和字幕不得包含模型生成的文字。
+13. 旁白和对白统一使用 `voice_events`，画面和字幕不得包含模型生成的文字。
 14. 统一 `aspect_ratio="1:1"`、`visual_plan.image_resolution="1024x1024"`、`visual_plan.video_audio=false`；Wan 视频分辨率档位默认保持 `visual_plan.video_resolution="720P"`，不得把图片像素尺寸误填为视频分辨率档位。
 15. **正式生成阶段（阶段四）**必须先输出简要生成说明，再输出完整、独立的 JSON 代码块。生成说明应概括故事定位、场景偏好与实际场景数、Shot 数量、关键视频分镜和重要取舍；不得只输出 JSON，也不得把说明文字写进 JSON。策划交互阶段可以使用自然语言展示选项和故事蓝图，不得提前输出半成品 JSON。
 

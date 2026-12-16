@@ -20,6 +20,7 @@ from common import (
     probe_duration, require_tool,
 )
 from voice_events import flatten_voice_events
+from voice_timeline import matched_events, read_voice_timeline
 from generate_tts import resolve_event_tts_config
 
 TRANSITIONS = {
@@ -242,14 +243,7 @@ def main() -> int:
                         f"语音事件 {event['id']} 的参考音频不存在：{reference_path}"
                     )
 
-        shot_definitions = {
-            str(shot.get("id", "")): shot
-            for shot in shots if isinstance(shot, dict)
-        }
         for event in events:
-            # Legacy narration projects only need their final per-shot WAV to remain renderable.
-            if "voice_events" not in shot_definitions.get(str(event["shot_id"]), {}):
-                continue
             event_wav = event_output_dir / f"{event['id']}.wav"
             if not event_wav.is_file():
                 relative = event_wav.relative_to(project_dir) if event_wav.is_relative_to(project_dir) else event_wav
@@ -291,8 +285,6 @@ def main() -> int:
             if shot_id in seen:
                 raise ProjectError(f"分镜 ID 重复：{shot_id}")
             seen.add(shot_id)
-            if "voice_events" not in shot and not str(shot.get("narration", "")).strip():
-                raise ProjectError(f"分镜 {shot_id} 缺少 voice_events 或兼容旧版 narration")
             scene_id = str(shot.get("scene_id", "")).strip()
             if scene_ids and scene_id not in scene_ids:
                 raise ProjectError(f"分镜 {shot_id} 引用了不存在的 scene_id：{scene_id}")
@@ -405,6 +397,14 @@ def main() -> int:
         max_chars = int(subtitles.get("max_chars_per_line", 16))
         if not 6 <= max_chars <= 40:
             raise ProjectError("subtitles.max_chars_per_line 必须在 6 到 40 之间")
+
+        if subtitles_enabled:
+            timeline = read_voice_timeline(project_dir / "build" / "voice_timeline.json")
+            for shot in shots:
+                try:
+                    matched_events(shot, timeline)
+                except ProjectError as exc:
+                    missing.append(str(exc))
 
         audio = config.get("audio", {})
         bg = audio.get("background_music")

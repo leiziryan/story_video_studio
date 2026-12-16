@@ -89,7 +89,7 @@ story_video_mvp/
 │   ├── generate_tts.py         # 唯一 TTS 入口：事件级 CLI / serve 双后端
 │   ├── wan_video_client.py      # DashScope Wan 异步 HTTP 客户端
 │   ├── generate_video.py        # Wan 2.6 I2V Flash 视频生成入口
-│   ├── voice_events.py         # 多角色事件解析、校验与旧格式兼容
+│   ├── voice_events.py         # 多角色事件解析与校验
 │   ├── voice_timeline.py       # 分镜语音拼接与事件级时间轴
 │   ├── subtitle_builder.py     # voice_events -> 事件级 SRT
 │   ├── validate.py              # 图片/视频/音频素材校验
@@ -140,7 +140,7 @@ projects/demo/
 └── build/tts_manifest.json
 ```
 
-Manifest 会记录 shot_id、event_id、speaker_id、语音类型、文本、`emotion_text`、最终生效的 `emotion_weight` / `speed`、停顿和预期文件路径。旧版只有 `shots[].narration` 的项目会自动适配为一个旁白事件，ID 自动生成为 `<shot_id>_narration`。
+Manifest 会记录 shot_id、event_id、speaker_id、语音类型、文本、`emotion_text`、最终生效的 `emotion_weight` / `speed`、停顿和预期文件路径。每个分镜必须提供 `voice_events`，静默镜头使用空数组。
 
 ## 5. 多角色 IndexTTS 2.5（CLI / serve 双后端）
 
@@ -216,7 +216,7 @@ CLI 与 serve 可以共用同一套 `voices`。CLI 必须为每个 speaker 提�
 
 `emotion_text` 是供 IndexTTS 2.5 文本情绪分析模块使用的自然语言情绪描述，最多 500 字符，应表达主导情绪及情境原因，而不是罗列语速、音量等操作指令。平静台词也要给出简短明确的描述。`emotion_weight`（0.0-1.0）和 `speed`（0.5-2.0）是可选的事件级数值控制字段；省略时分别使用 `tts.defaults` 中的 0.6 和 1.0。LLM 不需要输出情绪向量、情绪参考音频、emotion mode 或独立 delivery 字段。
 
-旧故事中的 `emotion` + `delivery` 会在 `voice_events.py` 归一化为 `emotion_text`；旧版 `shots[].narration` 仍会适配为旁白事件。新提示词要求生成 `emotion_text`，并仅在需要偏离默认值时输出 `emotion_weight` / `speed`。
+旧故事中的 `emotion` + `delivery` 会在 `voice_events.py` 归一化为 `emotion_text`。新提示词要求生成 `emotion_text`，并仅在需要偏离默认值时输出 `emotion_weight` / `speed`。
 
 ### 5.3 模型参数策略
 
@@ -270,7 +270,7 @@ python scripts/generate_tts.py projects/demo --shot shot_003 --force
 
     python scripts/subtitle_builder.py projects/demo
 
-生成文件为 `projects/demo/build/subtitles.srt`。新格式按每条 voice event 的真实 WAV 时长和 `start_sec` 定位字幕，再在事件内部按中文逗号、顿号、分号、冒号和句末标点切分。标点不进入画面，只用于辅助判断语义边界。没有事件时间轴时，旧版 narration 仍沿用按整镜 WAV 时长估算的兼容路径。
+生成文件为 `projects/demo/build/subtitles.srt`。按每条语音事件 的真实 WAV 时长和 `start_sec` 定位字幕，再在事件内部按中文逗号、顿号、分号、冒号和句末标点切分。标点不进入画面，只用于辅助判断语义边界。有配音的镜头需要匹配的 `build/voice_timeline.json`，请先运行配音生成脚本。
 
 过长片段会继续拆分，单条字幕最多显示两行。竖屏渲染强制底部居中（Alignment=2），默认字号为 36，并允许项目在 12–160 范围内自行设置、每行最多 12 个字符；底部边距 `margin_v` 可设置为 0–600 的整数，值越大，字幕距离画面底边越远、位置越向上。烧录 SRT 时会把实际视频分辨率作为 libass 的 PlayResX/PlayResY 脚本信息传入 force_style，避免 SRT 使用默认 384×288 画布而导致字号和边距按 6.67 倍缩放。事件内部的字幕时间仍根据文本长度和标点停顿权重估算，但事件的起点、终点来自实测 WAV；全片时间再叠加分镜起点，并考虑 xfade 转场重叠。较短片段会在可读长度范围内合并，避免字幕一闪而过。
 
@@ -388,7 +388,7 @@ python scripts/generate_video.py projects/demo --shot shot_003 --force
 
 如果 Wan 视频短于旁白镜头时长，渲染器会定格最后一帧补齐，不会拉伸慢放整段动作。默认 `fallback_to_image=false`，避免视频生成失败时悄悄把关键镜头降级为静态图；如需优先保证整条视频可出片，可显式设置为 true。
 
-`validate.py` 会分别检查静态图片、Wan 视频和旁白文件是否齐全。
+`validate.py` 会分别检查静态图片、Wan 视频、语音事件 WAV 和分镜音轨是否齐全。
 
 官方文档：
 - [Wan 2.6 图生视频使用指南](https://help.aliyun.com/zh/model-studio/image-to-video-guide)

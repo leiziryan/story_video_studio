@@ -44,12 +44,13 @@ class VoiceEventSchemaTests(unittest.TestCase):
         self.assertEqual(events[1]["pause_after_sec"], 0.2)
         self.assertEqual(events[1]["emotion_text"], "自然、平静，吐字清晰，语气亲切。")
 
-    def test_legacy_narration_is_adapted(self):
-        story = {"shots": [{"id": "shot_001", "narration": "旧版旁白"}]}
-        events = flatten_voice_events(story)
-        self.assertEqual(events[0]["id"], "shot_001_narration")
-        self.assertEqual(events[0]["speaker_id"], "voice_narrator")
-        self.assertEqual(events[0]["emotion_text"], "自然、平静，吐字清晰，语气亲切。")
+    def test_requires_explicit_voice_cast_and_events(self):
+        for key, obj in [("voice_cast", self.story), ("voice_events", self.story["shots"][0])]:
+            with self.subTest(key=key):
+                value = obj.pop(key)
+                with self.assertRaisesRegex(ProjectError, key):
+                    flatten_voice_events(self.story)
+                obj[key] = value
 
     def test_legacy_emotion_and_delivery_are_normalized_to_one_field(self):
         self.story["shots"][0]["voice_events"][1]["emotion"] = "警觉"

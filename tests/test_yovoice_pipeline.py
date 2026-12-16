@@ -19,10 +19,16 @@ class YoVoiceTtsPipelineTests(unittest.TestCase):
         (self.project / "assets" / "voice").mkdir(parents=True)
         (self.project / "assets" / "reference").mkdir(parents=True)
         (self.project / "assets" / "reference" / "voice.wav").write_bytes(b"reference")
-        (self.project / "build" / "tts_text" / "shot_001.txt").write_text(
+        (self.project / "build" / "tts_text" / "voice_001_001.txt").write_text(
             "你好。\n", encoding="utf-8"
         )
-        story = {"shots": [{"id": "shot_001", "narration": "你好。"}]}
+        story = {
+            "voice_cast": [{"id": "voice_narrator", "type": "narrator", "name": "旁白"}],
+            "shots": [{"id": "shot_001", "voice_events": [{
+                "id": "voice_001_001", "type": "narration", "speaker_id": "voice_narrator",
+                "text": "你好。", "emotion_text": "自然、平静，亲切地欢迎来访的朋友",
+            }]}],
+        }
         (self.project / "story.json").write_text(
             json.dumps(story, ensure_ascii=False), encoding="utf-8"
         )

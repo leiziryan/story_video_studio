@@ -100,7 +100,7 @@
           "name"
         ]
       },
-      "minItems": 0
+      "minItems": 1
     },
     "shots": {
       "type": "array",
@@ -219,7 +219,8 @@
           }
         },
         "required": [
-          "id"
+          "id",
+          "voice_events"
         ]
       },
       "minItems": 1
@@ -244,7 +245,8 @@
     }
   },
   "required": [
-    "shots"
+    "shots",
+    "voice_cast"
   ],
   "if": {
     "required": [
@@ -260,7 +262,6 @@
     "required": [
       "project_title",
       "scenes",
-      "voice_cast",
       "characters"
     ],
     "properties": {
@@ -270,8 +271,7 @@
             "scene_id",
             "image_prompt",
             "visual_mode",
-            "continuity",
-            "voice_events"
+            "continuity"
           ],
           "properties": {
             "voice_events": {
@@ -283,9 +283,6 @@
             }
           }
         }
-      },
-      "voice_cast": {
-        "minItems": 1
       }
     }
   }

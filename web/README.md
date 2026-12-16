@@ -10,7 +10,7 @@ bash web/start.sh --setup
 
 ## 建议流程
 
-1. 新建项目，选择从绘本样例开始，或复用已有项目的两个 JSON。样例使用 1:1、1024×1024。复用时不会复制媒体。demo 是旧版 narration，保留其旁白结构。建议先建副本，避免改动受 Git 跟踪的 demo。
+1. 新建项目，选择从绘本样例开始，或复用已有项目的两个 JSON。样例使用 1:1、1024×1024。复用时不会复制媒体。demo 的 8 个分镜均使用 voice_events。建议先建副本，避免改动受 Git 跟踪的 demo。
 2. 在故事策划页复制仓库提示词和创作要求，交给你选择的对话模型。将返回的完整 Schema 3.1 故事粘贴到 JSON 与版本页，点击应用 JSON。此时仍是草稿。实际导入时会为缺少的音色增加默认路径，并依据 image_resolution 更新画布。导入 Sites 项目时先导出两个 JSON，分别应用 story 和 config。页面不会读取旧站点的浏览器存储。
 3. 核对人物、场景、分镜、连续性和配音。切换为视频后填写视频提示词和结束状态。数量上限按总分镜数乘比例向下取整，默认 30%。调整角色后复核已写好的图片提示词。字幕简写不影响朗读文本。修改 JSON 后必须先应用，再保存版本。
 4. 在渲染配置中设置字幕、配音、动画等。tts.voices 每个 speaker_id 配置 assets/reference/ 下的音频，serve 也可填已登记的 voice_id。cli 通过 PATH 寻找 yovoice。serve 默认使用本机 8080 端口，从启动工作台的终端继承 YOVOICE_API_TOKEN，Wan 使用 DASHSCOPE_API_KEY 和 DASHSCOPE_WORKSPACE_ID。不要把密钥写入项目 JSON。

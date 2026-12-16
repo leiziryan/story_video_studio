@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import time
@@ -12,39 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from common import ProjectError
-
-SHOT_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-
-
-def validate_shots(story: dict[str, Any]) -> list[dict[str, Any]]:
-    shots = story.get("shots")
-    if not isinstance(shots, list) or not shots:
-        raise ProjectError("story.json 中 shots 必须是非空数组")
-    seen: set[str] = set()
-    for index, shot in enumerate(shots, 1):
-        if not isinstance(shot, dict):
-            raise ProjectError(f"shots[{index - 1}] 必须是对象")
-        shot_id = str(shot.get("id", "")).strip()
-        if not SHOT_ID_RE.fullmatch(shot_id):
-            raise ProjectError(f"第 {index} 个分镜 ID 不合法：{shot_id!r}，只允许字母、数字、下划线和连字符")
-        if shot_id in seen:
-            raise ProjectError(f"分镜 ID 重复：{shot_id}")
-        if not str(shot.get("narration", "")).strip():
-            raise ProjectError(f"分镜 {shot_id} 缺少 narration")
-        seen.add(shot_id)
-    return shots
-
-
-def select_shots(shots: list[dict[str, Any]], shot_id: str | None, all_shots: bool) -> list[dict[str, Any]]:
-    if bool(shot_id) == bool(all_shots):
-        raise ProjectError("必须且只能指定 --shot SHOT_ID 或 --all")
-    if all_shots:
-        return shots
-    for shot in shots:
-        if shot["id"] == shot_id:
-            return [shot]
-    raise ProjectError(f"story.json 中不存在分镜：{shot_id}")
-
 
 def resolve_cli(cli_value: str) -> str:
     found = shutil.which(cli_value)

@@ -145,3 +145,23 @@ def read_voice_timeline(path: Path) -> dict[str, dict[str, Any]]:
     if not isinstance(shots, dict):
         raise ProjectError(f"语音时间轴中的 shots 必须是对象：{path}")
     return shots
+
+
+def matched_events(shot: dict[str, Any], timeline: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return measured events in script order. Silent shots never inherit stale cues."""
+    shot_id = shot["id"]
+    events = shot.get("voice_events")
+    if not isinstance(events, list):
+        raise ProjectError(f"分镜 {shot_id}.voice_events 必须是数组")
+    if not events:
+        return []
+    entry = timeline.get(shot_id)
+    timed = entry.get("events") if isinstance(entry, dict) else None
+    if not isinstance(timed, list) or len(timed) != len(events):
+        raise ProjectError(f"分镜 {shot_id} 缺少匹配的语音时间轴，请重新运行 generate_tts.py")
+    for source, event in zip(events, timed):
+        if (not isinstance(source, dict) or not isinstance(event, dict)
+                or not source.get("id") or event.get("id") != source["id"]
+                or float(event.get("duration_sec", 0)) <= 0):
+            raise ProjectError(f"分镜 {shot_id} 语音时间轴不匹配，请重新运行 generate_tts.py")
+    return timed

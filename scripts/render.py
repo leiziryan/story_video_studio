@@ -14,6 +14,7 @@ from common import (
 )
 from camera_motion import CameraMotionError, render_motion_clip
 from subtitle_builder import build_srt
+from voice_events import flatten_voice_events
 from voice_timeline import read_voice_timeline
 
 ALLOWED_TRANSITIONS = {
@@ -203,7 +204,7 @@ def render_video_source_clip(
     duration: float,
     video: dict[str, Any],
 ) -> None:
-    """Normalize a generated Wan clip to the narration-driven shot duration."""
+    """Normalize a generated Wan clip to the voice-track-driven shot duration."""
     width = int(video.get("width", 1080))
     height = int(video.get("height", 1920))
     fps = int(video.get("fps", 30))
@@ -451,9 +452,8 @@ def main() -> int:
     project_dir = args.project_dir.resolve()
     try:
         story, config = get_project_files(project_dir)
-        shots = story.get("shots")
-        if not isinstance(shots, list) or not shots:
-            raise ProjectError("story.json 中 shots 必须是非空数组")
+        flatten_voice_events(story)
+        shots = story["shots"]
 
         ffmpeg = require_tool("ffmpeg")
         ffprobe = require_tool("ffprobe")
@@ -502,8 +502,6 @@ def main() -> int:
             voice_path = find_voice(project_dir, shot_id)
             if voice_path is None:
                 raise ProjectError(f"缺少分镜语音轨道：assets/voice/{shot_id}.wav（支持常见音频格式）")
-            if "voice_events" not in shot and not str(shot.get("narration", "")).strip():
-                raise ProjectError(f"分镜 {shot_id} 缺少 voice_events 或兼容旧版 narration")
             image_paths.append(image_path)
             video_paths.append(video_path)
             visual_modes.append(visual_mode)
@@ -564,7 +562,7 @@ def main() -> int:
             srt_path.parent.mkdir(parents=True, exist_ok=True)
             voice_timeline_data = read_voice_timeline(build_dir / "voice_timeline.json")
             srt_text = build_srt(
-                shots, shot_starts, dict(zip(shot_ids, voice_durations)),
+                shots, shot_starts,
                 subtitle_config, voice_timeline_data,
             )
             srt_path.write_text(srt_text, encoding="utf-8-sig")
