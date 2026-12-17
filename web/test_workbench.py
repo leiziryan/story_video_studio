@@ -36,10 +36,20 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(result.status_code, 200, result.text)
         self.rev = result.json()["revision"]
 
+    def test_portrait_defaults(self):
+        template = self.client.get("/api/meta").json()["template"]
+        for data in (template, studio.load(studio.ROOT / "projects/demo")):
+            video = data["config"]["video"]
+            self.assertEqual((video["width"], video["height"], video["fps"]), (1024, 1344, 24))
+            self.assertEqual(data["story"]["aspect_ratio"], "16:21")
+            self.assertEqual(data["story"]["visual_plan"]["image_resolution"], "1024x1344")
+
     def test_demo_voice_events(self):
         demo = studio.load(studio.ROOT / "projects/demo")
         self.assertEqual(studio.errors(demo), [])
-        self.assertEqual(len(studio.flatten_voice_events(demo["story"])), 8)
+        expected = [e["id"] for shot in demo["story"]["shots"] for e in shot["voice_events"]]
+        self.assertTrue(expected)
+        self.assertEqual([e["id"] for e in studio.flatten_voice_events(demo["story"])], expected)
 
     def test_voice_events_required_even_without_schema_version(self):
         self.data["story"].pop("schema_version")
@@ -105,6 +115,56 @@ class WorkbenchTest(unittest.TestCase):
         log = self.client.get("/api/log/" + r.json()).text
         rows = [json.loads(l[6:]) for l in log.splitlines() if l.startswith("data: ")]
         self.assertEqual(rows[-1]["code"], 0, log)
+
+    def test_encoder_selection(self):
+        from render import encoder_args, select_encoder
+
+        self.assertIn("libx264", encoder_args({}))
+        cfg = self.data["config"]["video"]
+        self.assertIn("16M", encoder_args(cfg))
+        self.assertIn("8M", encoder_args(cfg, False))
+        with patch("render.run_command", side_effect=studio.ProjectError("unavailable")):
+            self.assertEqual(select_encoder("ffmpeg", cfg)["encoder"], "libx264")
+            with self.assertRaises(studio.ProjectError):
+                select_encoder("ffmpeg", dict(cfg, hardware_fallback=False))
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_manual_animation(self):
+        import subprocess
+
+        shot = self.data["story"]["shots"][0]
+        state = shot["continuity"].pop("frame_state")
+        shot["continuity"].update(start_state=state, end_state=state, wan_start_frame_source="shot_keyframe")
+        shot.update(visual_mode="video", video_prompt="低头", video_negative_prompt="晃动",
+                    video_duration_sec=5, camera_motion="none", video_priority="should")
+        self.data["config"]["video_generation"]["enabled"] = False
+        self.assertFalse(studio.errors(self.data))
+        saved = self.client.put(self.url, json={"revision": self.rev, "data": self.data})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        rev = saved.json()["revision"]
+        url = "/api/animation/test/shot_001?rev=" + rev
+        self.assertEqual(self.client.get(url).json()["frames"], 60)
+        self.assertEqual(self.client.post("/api/run/test/video", json={"revision": rev, "confirm": True}).status_code, 409)
+        with wave.open(str(self.path / "assets/voice/shot_001.wav"), "wb") as w:
+            w.setparams((1, 2, 24000, 0, "NONE", ""))
+            w.writeframes(bytes(48000))
+        self.assertEqual(self.client.get(url).json()["frames"], 22)
+        src = self.path / "test.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=320x320:r=12",
+                        "-t", "2", "-c:v", "libx264", str(src)], check=True)
+        clip = src.read_bytes()
+        self.assertEqual(self.client.put(url, content=clip).status_code, 200)
+        self.assertEqual(self.client.put(url, content=clip).status_code, 409)
+        self.assertEqual(self.client.put(url + "&replace=true", content=b"bad").status_code, 422)
+        self.assertEqual(self.client.get("/api/media/test/assets/videos/shot_001.mp4").content, clip)
+        self.assertEqual(self.client.put(url + "&replace=true", content=clip).status_code, 200)
+        self.assertEqual(len(list((studio.HISTORY / "test/videos").glob("*.mp4"))), 1)
+        self.data["config"]["subtitles"].update(enabled=False, burn_in=False)
+        saved = self.client.put(self.url, json={"revision": rev, "data": self.data})
+        self.rev = saved.json()["revision"]
+        self.task("render")
+        self.data["story"]["visual_plan"]["video_backend"] = "wan"
+        self.assertTrue(studio.errors(self.data))
 
     def test_prepare(self):
         self.task("prepare")

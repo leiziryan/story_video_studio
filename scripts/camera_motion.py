@@ -193,6 +193,7 @@ def render_motion_clip(
     settings: dict[str, Any] | None = None,
     encoder_preset: str = "ultrafast",
     encoder_crf: int = 20,
+    encoder_args: list[str] | None = None,
 ) -> int:
     """Render a still image to a constant-FPS motion clip through OpenCV + FFmpeg.
 
@@ -229,8 +230,8 @@ def render_motion_clip(
         "-f", "rawvideo", "-pix_fmt", "bgr24",
         "-s:v", f"{width}x{height}", "-r", str(fps), "-i", "pipe:0",
         "-an", "-frames:v", str(frame_count),
-        "-c:v", "libx264", "-preset", encoder_preset,
-        "-crf", str(int(encoder_crf)), "-pix_fmt", "yuv420p",
+        *(encoder_args or ["-c:v", "libx264", "-preset", encoder_preset, "-crf", str(int(encoder_crf))]),
+        "-pix_fmt", "yuv420p",
         "-fps_mode", "cfr", "-movflags", "+faststart", str(output_path),
     ]
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

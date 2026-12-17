@@ -41,7 +41,7 @@ class MultiSpeakerTtsConfigTests(unittest.TestCase):
             resolved, _serve = resolve_event_tts_config(tts, event)
             command = build_command("yovoice", project, text_file, project / "out.wav", resolved)
 
-            self.assertIn(str(reference), command)
+            self.assertIn(str(reference.resolve()), command)
             self.assertEqual(command[command.index("--emotion-text") + 1], event["emotion_text"])
             self.assertEqual(command[command.index("--model") + 1], "index-2.5-q8")
             self.assertEqual(command[command.index("--emotion-strength") + 1], "0.8")

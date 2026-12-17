@@ -2,6 +2,7 @@
 import { computed, ref, watch, onMounted } from "vue";
 import { ElMessage } from "element-plus";
 import Ajv from "ajv";
+import AnimationTask from "./AnimationTask.vue";
 import Fields from "./Fields.vue";
 
 const tabs = [
@@ -30,7 +31,7 @@ const tab = ref(0),
   age = ref("6–9 岁"),
   style = ref("水彩绘本"),
   pref = ref("AI 推荐"),
-  ratio = ref("1:1");
+  ratio = ref("16:21");
 const s = computed(() => data.value?.story),
   c = computed(() => data.value?.config),
   shot = computed(() => s.value?.shots?.[index.value]);
@@ -76,15 +77,18 @@ const controls = computed(() => {
     ),
   };
 });
-const actions = {
+const spritekit = computed(() => s.value?.visual_plan?.video_backend === "spritekit");
+const actions = computed(() => ({
   prepare: "生成配音清单",
   "tts-plan": "配音预检",
   tts: "生成配音",
-  "video-plan": "视频预检",
-  video: "生成视频（付费）",
+  ...(spritekit.value ? {} : {
+    "video-plan": "Wan 预检",
+    video: "Wan 生成视频（付费）",
+  }),
   validate: "检查素材",
   render: "合成成片",
-};
+}));
 const stamp = ref(Date.now());
 const media = (path: string) =>
   "/api/media/" +
@@ -184,6 +188,7 @@ async function navigatorCopy() {
   ElMessage.success("已复制");
 }
 function wizard() {
+  ratio.value = meta.value.template.story.aspect_ratio;
   newName.value = "";
   theme.value = "";
   template.value = "";
@@ -202,7 +207,7 @@ async function create() {
     t.style_guide.visual_style = style.value;
     t.aspect_ratio = ratio.value;
     const size =
-      ratio.value === "1:1"
+      ratio.value === "16:21" ? [1024, 1344] : ratio.value === "1:1"
         ? [1024, 1024]
         : ratio.value === "9:16"
           ? [1080, 1920]
@@ -215,7 +220,7 @@ async function create() {
       scene_preference: pref.value,
     };
     t.shots[0].image_prompt = t.shots[0].image_prompt.replace(
-      "水彩绘本，1:1",
+      "水彩绘本，16:21",
       style.value + "，" + ratio.value,
     );
   }
@@ -565,13 +570,22 @@ window.onbeforeunload = (e) => {
         <template v-if="s.visual_plan"
           ><div class="fields">
             <div>
-              <label>视频镜头上限</label
-              ><input
-                type="number"
-                v-model.number="s.visual_plan.max_video_shots"
-              />
+              <label>视频来源</label>
+              <select :value="s.visual_plan.video_backend || 'wan'"
+                @change="s.visual_plan.video_backend = ($event.target as HTMLSelectElement).value">
+                <option value="spritekit">SpriteKit · 手动导入</option>
+                <option value="wan">Wan · 付费生成</option>
+              </select>
             </div>
             <div>
+              <label>{{ spritekit ? '指定动画镜头数' : '视频镜头上限' }}</label
+              ><input
+                type="number"
+                min="0" v-model.number="s.visual_plan.max_video_shots"
+              />
+              <small v-if="spritekit">当前 {{ videos.length }} 镜。修改目标数后需重新策划或手动调整分镜。</small>
+            </div>
+            <div v-if="!spritekit">
               <label>视频占比上限（0–1）</label
               ><input
                 type="number"
@@ -612,8 +626,11 @@ window.onbeforeunload = (e) => {
               年龄: s.target_audience,
               时长: s.target_duration_sec,
               画幅: s.aspect_ratio,
+              分辨率: c.video.width + 'x' + c.video.height,
+              帧率: c.video.fps,
               视觉: s.style_guide?.visual_style,
-              预算: s.visual_plan?.max_video_shots,
+              video_backend: spritekit ? 'spritekit' : 'wan',
+              [spritekit ? '指定动画镜头数' : '视频预算上限']: s.visual_plan?.max_video_shots,
             })
           "
           @focus="($event.target as HTMLTextAreaElement).select()"
@@ -726,6 +743,10 @@ window.onbeforeunload = (e) => {
             v-else-if="asset(shot.id)"
             :src="media(asset(shot.id))"
           />
+          <AnimationTask v-if="shot.visual_mode === 'video'"
+            :key="name + '/' + shot.id + revision" :project="name" :revision="revision" :id="shot.id"
+            :exists="!!asset(shot.id, 'videos')" :disabled="busy || dirty || jsonEdited || !revision"
+            @imported="refresh" />
           <label>标题</label><input v-model="shot.title" /><label>场景</label
           ><select v-model="shot.scene_id" @change="relink">
             <option v-for="x in s.scenes" :key="x.id" :value="x.id">
@@ -747,7 +768,7 @@ window.onbeforeunload = (e) => {
                 :class="{ active: shot.visual_mode === 'video' }"
                 @click="mode(true)"
               >
-                图生视频
+                视频分镜
               </button>
             </div>
             <template v-if="shot.visual_mode === 'video'"
@@ -849,6 +870,9 @@ window.onbeforeunload = (e) => {
       <section :key="group">
         <h2>{{ ui[group]?.label || group }}</h2>
         <p>修改当前项目的 render_config.json。配置中的路径相对于项目根目录。</p>
+        <p v-if="group === 'video'">
+          当前编码器 {{ c.video.encoder || 'libx264' }}。VideoToolbox 使用硬件码率，libx264 使用 CRF 和预设。
+        </p>
         <Fields
           v-if="rules.properties[group].properties && c[group]"
           :obj="c[group]"
@@ -914,7 +938,7 @@ window.onbeforeunload = (e) => {
         <p>
           {{
             dirty ? "请先保存项目。" : "任务按磁盘配置串行执行。"
-          }}视频预检不会提交生成任务。字幕在合成阶段生成。
+          }}{{ spritekit ? "视频请在分镜编辑页手动导入。" : "Wan 预检不会提交生成任务。" }}字幕在合成阶段生成。
         </p>
         <div class="line wrap">
           <button
@@ -992,6 +1016,7 @@ window.onbeforeunload = (e) => {
       </select>
       <label>画幅</label
       ><select v-model="ratio">
+        <option value="16:21">16:21 · 1024×1344</option>
         <option>1:1</option>
         <option>9:16</option>
         <option>16:9</option>

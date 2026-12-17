@@ -356,7 +356,7 @@ def main() -> int:
                 print(f"[OK] {shot_id}: {visual_label} + {voice.name}（{event_count} 个语音事件）{suffix}")
 
         video = config.get("video", {})
-        width, height = int(video.get("width", 1080)), int(video.get("height", 1920))
+        width, height = int(video.get("width", 1024)), int(video.get("height", 1344))
         if width <= 0 or height <= 0 or width % 2 or height % 2:
             raise ProjectError("video.width 和 video.height 必须为正偶数")
         if video.get("fit_mode", "contain") not in ("contain", "cover"):
@@ -453,7 +453,7 @@ def main() -> int:
                 )
         print(f"\n检查通过：{len(shots)} 个分镜，视频画布 {width}x{height}。")
         print(f"转场默认值：{default_transition}，镜头运动默认值：{default_motion}，字幕烧录：{burn_in}")
-        print(f"AI 视频素材：{video_ready} 个，视频模型无音频；旁白/对白由本地 YoVoice TTS 生成")
+        print(f"视频素材：{video_ready} 个，合成时忽略内置音轨；旁白/对白由本地 YoVoice TTS 生成")
         return 0
     except (ProjectError, ValueError, TypeError, KeyError) as exc:
         print(f"错误：{exc}")

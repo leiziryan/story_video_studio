@@ -98,5 +98,17 @@
   },
   "tail_padding_sec": {
     "label": "尾部留白（秒）"
+  },
+  "encoder": {
+    "label": "H.264 编码器"
+  },
+  "bitrate_mbps": {
+    "label": "硬件成片码率 (Mbps)"
+  },
+  "intermediate_bitrate_mbps": {
+    "label": "硬件中间片码率 (Mbps)"
+  },
+  "hardware_fallback": {
+    "label": "硬件预检失败时使用 libx264"
   }
 }

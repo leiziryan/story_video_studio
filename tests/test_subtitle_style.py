@@ -14,8 +14,8 @@ class SubtitleStyleTests(unittest.TestCase):
         result = subtitle_filter(Path("build/subtitles.srt"), {})
         self.assertIn("FontSize=36", result)
         self.assertIn("Alignment=2", result)
-        self.assertIn("PlayResX=1080", result)
-        self.assertIn("PlayResY=1920", result)
+        self.assertIn("PlayResX=1024", result)
+        self.assertIn("PlayResY=1344", result)
 
     def test_configured_style_uses_safe_portrait_size(self):
         result = subtitle_filter(
@@ -48,8 +48,8 @@ class SubtitleStyleTests(unittest.TestCase):
         )
         self.assertIn("FontSize=80", result)
         self.assertIn("Alignment=2", result)
-        self.assertIn("PlayResX=1080", result)
-        self.assertIn("PlayResY=1920", result)
+        self.assertIn("PlayResX=1024", result)
+        self.assertIn("PlayResY=1344", result)
 
     def test_margin_v_200_is_passed_through_without_clamping(self):
         result = subtitle_filter(
@@ -59,8 +59,8 @@ class SubtitleStyleTests(unittest.TestCase):
         self.assertIn("FontSize=64", result)
         self.assertIn("Alignment=2", result)
         self.assertIn("MarginV=200", result)
-        self.assertIn("PlayResX=1080", result)
-        self.assertIn("PlayResY=1920", result)
+        self.assertIn("PlayResX=1024", result)
+        self.assertIn("PlayResY=1344", result)
         self.assertNotIn("Alignment=5", result)
 
     def test_margin_v_accepts_upper_limit(self):

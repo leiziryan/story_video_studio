@@ -268,6 +268,8 @@ def main() -> int:
     project_dir = args.project_dir.resolve()
     try:
         story, project_config = get_project_files(project_dir)
+        if story.get("visual_plan", {}).get("video_backend") == "spritekit":
+            raise ProjectError("当前为 SpriteKit 手动导入模式，未调用 Wan")
         shots = story.get("shots")
         if not isinstance(shots, list) or not shots:
             raise ProjectError("story.json 中 shots 必须是非空数组")

@@ -44,6 +44,30 @@
         },
         "intermediate_preset": {
           "type": "string"
+        },
+        "encoder": {
+          "type": "string",
+          "enum": [
+            "libx264",
+            "h264_videotoolbox"
+          ],
+          "default": "libx264"
+        },
+        "hardware_fallback": {
+          "type": "boolean",
+          "default": true
+        },
+        "bitrate_mbps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 8
+        },
+        "intermediate_bitrate_mbps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 16
         }
       },
       "required": [

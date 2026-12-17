@@ -88,6 +88,39 @@ def get_transition_for_shot(
     return transition_type, duration
 
 
+def encoder_args(video: dict, intermediate: bool = True) -> list[str]:
+    prefix = "intermediate_" if intermediate else ""
+    encoder = video.get("encoder", "libx264")
+    if encoder == "h264_videotoolbox":
+        rate = video.get(prefix + "bitrate_mbps", 16 if intermediate else 8)
+        if type(rate) is not int or not 1 <= rate <= 500:
+            raise ProjectError(f"{prefix}bitrate_mbps 必须是 1–500 的整数")
+        return ["-c:v", encoder, "-allow_sw", "0", "-b:v", f"{rate}M"]
+    if encoder != "libx264":
+        raise ProjectError(f"不支持的视频编码器 {encoder}")
+    return ["-c:v", encoder, "-preset", str(video.get(prefix + "preset", "ultrafast" if intermediate else "medium")),
+            "-crf", str(int(video.get(prefix + "crf", 20 if intermediate else 23)))]
+
+
+def select_encoder(ffmpeg: str, video: dict) -> dict:
+    args = encoder_args(video)
+    if video.get("encoder") == "h264_videotoolbox":
+        final_args = encoder_args(video, False)
+        size = f"{video.get('width', 1024)}x{video.get('height', 1344)}"
+        try:
+            for options in (args, final_args):
+                run_command([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+                             f"color=s={size}:r={video.get('fps', 24)}", "-frames:v", "1",
+                             "-pix_fmt", "yuv420p", *options, "-f", "null", "-"])
+        except ProjectError as exc:
+            if not video.get("hardware_fallback", True):
+                raise
+            print(f"[WARN] VideoToolbox 预检失败，本次使用 libx264：{exc}")
+            video = {**video, "encoder": "libx264"}
+    print("视频编码器", video.get("encoder", "libx264"))
+    return video
+
+
 def get_motion_for_shot(
     shot: dict[str, Any], animation: dict[str, Any]
 ) -> tuple[str, float]:
@@ -120,9 +153,9 @@ def render_one_shot_visual(
     zoom_factor: float,
     animation: dict[str, Any],
 ) -> None:
-    width = int(video.get("width", 1080))
-    height = int(video.get("height", 1920))
-    fps = int(video.get("fps", 30))
+    width = int(video.get("width", 1024))
+    height = int(video.get("height", 1344))
+    fps = int(video.get("fps", 24))
     fit_mode = video.get("fit_mode", "contain")
     background_color = str(video.get("background_color", "0x111111"))
     try:
@@ -139,8 +172,7 @@ def render_one_shot_visual(
             motion=motion,
             zoom_factor=zoom_factor,
             settings=animation,
-            encoder_preset=str(video.get("intermediate_preset", "ultrafast")),
-            encoder_crf=int(video.get("intermediate_crf", 20)),
+            encoder_args=encoder_args(video),
         )
     except CameraMotionError as exc:
         raise ProjectError(f"分镜 {shot_id} 运镜渲染失败：{exc}") from exc
@@ -177,8 +209,8 @@ def subtitle_filter(subtitle_path: Path, config: dict[str, Any]) -> str:
     alignment = 2
     primary = str(config.get("primary_colour", "&H00FFFFFF"))
     outline_colour = str(config.get("outline_colour", "&H99000000"))
-    play_res_x = int(config.get("play_res_x", 1080))
-    play_res_y = int(config.get("play_res_y", 1920))
+    play_res_x = int(config.get("play_res_x", 1024))
+    play_res_y = int(config.get("play_res_y", 1344))
     if play_res_x <= 0 or play_res_y <= 0:
         raise ProjectError("字幕画布分辨率 play_res_x / play_res_y 必须为正数")
     style = (
@@ -205,9 +237,9 @@ def render_video_source_clip(
     video: dict[str, Any],
 ) -> None:
     """Normalize a generated Wan clip to the voice-track-driven shot duration."""
-    width = int(video.get("width", 1080))
-    height = int(video.get("height", 1920))
-    fps = int(video.get("fps", 30))
+    width = int(video.get("width", 1024))
+    height = int(video.get("height", 1344))
+    fps = int(video.get("fps", 24))
     fit_mode = str(video.get("fit_mode", "contain"))
     background_color = str(video.get("background_color", "0x111111"))
     source_duration = probe_duration(source_path, ffprobe)
@@ -237,13 +269,12 @@ def render_video_source_clip(
         "-i", str(source_path),
         "-vf", ",".join(filters),
         "-an", "-t", fmt(duration), "-r", str(fps),
-        "-c:v", "libx264", "-preset", str(video.get("intermediate_preset", "ultrafast")),
-        "-crf", str(int(video.get("intermediate_crf", 20))),
+        *encoder_args(video),
         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output_path),
     ]
     run_command(command)
     print(
-        f"渲染视频分镜 {shot_id}：Wan {source_duration:.2f}s，"
+        f"渲染视频分镜 {shot_id}：素材 {source_duration:.2f}s，"
         f"时间轴 {duration:.2f}s（短片段尾帧定格补齐）"
     )
 
@@ -262,11 +293,11 @@ def resolve_visual_mode(
         if video_path is not None:
             return "video"
         if fallback_to_image and image_path is not None:
-            print(f"[WARN] {shot_id} 的 Wan 视频不存在，按配置回退到静态图")
+            print(f"[WARN] {shot_id} 的视频不存在，按配置回退到静态图")
             return "image"
         raise ProjectError(
             f"分镜 {shot_id} 标记为 video，但缺少 assets/videos/{shot_id}.mp4。"
-            f"请先运行 python scripts/generate_video.py PROJECT --shot {shot_id}，"
+            f"请先导入 {shot_id}.mp4，"
             "或设置 video_generation.fallback_to_image=true 允许静态图回退。"
         )
     if image_path is None:
@@ -330,8 +361,7 @@ def render_video_timeline(
         "-filter_complex", ";".join(filters),
         "-map", f"[{video_label}]",
         "-t", fmt(total_duration), "-r", str(fps),
-        "-c:v", "libx264", "-preset", str(video_config.get("preset", "medium")),
-        "-crf", str(int(video_config.get("crf", 23))), "-pix_fmt", "yuv420p",
+        *encoder_args(video_config, False), "-pix_fmt", "yuv420p",
         "-an", "-movflags", "+faststart", str(output_path),
     ]
     run_command(command)
@@ -466,8 +496,8 @@ def main() -> int:
         if not isinstance(transitions_config, dict) or not isinstance(animation, dict) or not isinstance(subtitle_config, dict):
             raise ProjectError("transitions、animation、subtitles 配置必须是 JSON 对象")
 
-        width, height = int(video.get("width", 1080)), int(video.get("height", 1920))
-        fps = int(video.get("fps", 30))
+        width, height = int(video.get("width", 1024)), int(video.get("height", 1344))
+        fps = int(video.get("fps", 24))
         if width <= 0 or height <= 0 or width % 2 or height % 2:
             raise ProjectError("视频宽高必须为正偶数")
         if fps < 1 or fps > 120:
@@ -480,6 +510,7 @@ def main() -> int:
 
         seen: set[str] = set()
         image_paths: list[Path | None] = []
+        video = select_encoder(ffmpeg, video)
         video_paths: list[Path | None] = []
         visual_modes: list[str] = []
         voice_paths: list[Path] = []

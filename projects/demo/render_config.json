@@ -2,7 +2,7 @@
   "video": {
     "width": 1024,
     "height": 1344,
-    "fps": 30,
+    "fps": 24,
     "fit_mode": "contain",
     "background_color": "0x111111",
     "crf": 23,
