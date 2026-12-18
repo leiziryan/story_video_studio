@@ -165,3 +165,12 @@ def matched_events(shot: dict[str, Any], timeline: dict[str, dict[str, Any]]) ->
                 or float(event.get("duration_sec", 0)) <= 0):
             raise ProjectError(f"分镜 {shot_id} 语音时间轴不匹配，请重新运行 generate_tts.py")
     return timed
+
+
+def voice_signature(shot):
+    """Keep visual edits and subtitle-only corrections independent of speech."""
+    import hashlib
+    events = [{k: v for k, v in e.items() if k != "subtitle_text"}
+              for e in shot["voice_events"]]
+    data = events or float(shot.get("estimated_seconds", 3))
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()

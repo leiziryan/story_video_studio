@@ -156,23 +156,11 @@ def validate_story_continuity(story: dict, shots: list[dict]) -> None:
             validate_state(continuity.get("end_state"), "end_state", shot_id)
             if "frame_state" in continuity:
                 raise ProjectError(f"视频分镜 {shot_id} 不得同时包含 frame_state")
-            for field in ("video_prompt", "video_negative_prompt"):
-                if not str(shot.get(field, "")).strip():
-                    raise ProjectError(f"视频分镜 {shot_id} 缺少非空 {field}")
-            duration = shot.get("video_duration_sec")
-            if isinstance(duration, bool) or not isinstance(duration, int) or not 2 <= duration <= 15:
-                raise ProjectError(f"视频分镜 {shot_id}.video_duration_sec 必须是 2-15 的整数")
             if shot.get("camera_motion") != "none":
                 raise ProjectError(f"视频分镜 {shot_id}.camera_motion 必须为 none")
-            source = continuity.get("wan_start_frame_source")
-            if source not in {"shot_keyframe", "previous_video_last_frame"}:
-                raise ProjectError(f"视频分镜 {shot_id}.wan_start_frame_source 不支持：{source}")
-            if source == "previous_video_last_frame":
-                if index == 0 or relation != "continuous_action":
-                    raise ProjectError(f"视频分镜 {shot_id} 只有连续动作才可使用上一视频尾帧")
-                previous = shots[index - 1]
-                if str(previous.get("visual_mode", "image")).lower() != "video":
-                    raise ProjectError(f"视频分镜 {shot_id} 的上一镜必须也是 video")
+            if not shot.get("animation", {}).get("action", "").strip():
+                raise ProjectError(f"视频分镜 {shot_id} 需要 animation.action")
+
         else:
             raise ProjectError(f"分镜 {shot_id}.visual_mode 只能是 image 或 video")
 
@@ -193,6 +181,11 @@ def main() -> int:
             raise ProjectError("story.json 中 shots 必须是非空数组")
 
         validate_story_continuity(story, shots)
+        from visual_tasks import preflight, check_story, is_python
+        if args.skip_tools and is_python(story):
+            check_story(story)
+        elif not args.skip_tools:
+            preflight(project_dir, story, config)
 
         seen: set[str] = set()
         scene_ids = {
@@ -249,11 +242,6 @@ def main() -> int:
                 relative = event_wav.relative_to(project_dir) if event_wav.is_relative_to(project_dir) else event_wav
                 missing.append(f"缺少语音事件原始 WAV：{relative}")
         ffprobe = None if args.skip_tools else require_tool("ffprobe")
-        video_generation = config.get("video_generation", {})
-        if not isinstance(video_generation, dict):
-            raise ProjectError("video_generation 必须是 JSON 对象")
-        fallback_to_image = bool(video_generation.get("fallback_to_image", False))
-
         animation = config.get("animation", {})
         if not isinstance(animation, dict):
             raise ProjectError("animation 必须是 JSON 对象")
@@ -331,15 +319,11 @@ def main() -> int:
                     visual_ready = True
                     visual_label = video_path.name
                     video_ready += 1
-                elif fallback_to_image and image is not None:
-                    visual_ready = True
-                    visual_label = f"{image.name}（视频缺失，允许静态图回退）"
                 else:
                     missing.append(
                         f"分镜 {shot_id} 标记为 video，但缺少 assets/videos/{shot_id}.mp4"
                     )
-                    if image is None:
-                        missing.append(f"视频首帧图片也缺失：assets/images/{shot_id}.png")
+
             else:
                 if image is None:
                     missing.append(f"缺少图片：assets/images/{shot_id}.png（也支持 jpg/jpeg/webp）")

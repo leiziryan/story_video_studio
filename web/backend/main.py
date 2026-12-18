@@ -2,8 +2,6 @@
 
 import asyncio
 import hashlib
-import math
-import subprocess
 import json
 import os
 import re
@@ -24,11 +22,10 @@ ROOT = Path(__file__).resolve().parents[2]
 PROJECTS = ROOT / "projects"
 HISTORY = ROOT / ".workbench"
 sys.path.insert(0, str(ROOT / "scripts"))
-from common import ProjectError, find_image, find_voice, probe_duration, require_tool
-from render import get_transition_for_shot
-from voice_timeline import read_voice_timeline, matched_events
+from common import ProjectError
+from visual_tasks import check_story
+from voice_timeline import read_voice_timeline, voice_signature
 from validate import validate_story_continuity
-from generate_video import build_prompt, validate_video_shot_budget
 from generate_tts import resolve_event_tts_config
 from voice_events import flatten_voice_events
 
@@ -36,8 +33,11 @@ ACTIONS = {
     "prepare": ["prepare_tts"],
     "tts-plan": ["generate_tts", "--all", "--dry-run"],
     "tts": ["generate_tts", "--all"],
-    "video-plan": ["generate_video", "--all", "--dry-run"],
-    "video": ["generate_video", "--all"],
+    "visual-prepare": ["visuals", "prepare", "--all"],
+    "visual-render": ["visuals", "render", "--all"],
+    "preview": ["visuals", "preview", "--all"],
+    "backup": ["visuals", "backup", "--all"],
+    "subtitles": ["subtitle_builder"],
     "validate": ["validate"],
     "render": ["render"],
 }
@@ -183,28 +183,13 @@ def errors(data):
             if v["type"] == "character" and v.get("character_id") not in chars:
                 result.append(f"{v['id']} 未关联有效角色")
         for shot in shots:
-            if shot.get("visual_mode") == "video" and s.get("visual_plan", {}).get("video_backend") != "spritekit":
-                build_prompt(shot)
             for state in ("start_state", "end_state", "frame_state"):
                 for actor in (
                     shot.get("continuity", {}).get(state, {}).get("characters", [])
                 ):
                     if actor.get("character_id") not in chars:
                         result.append(f"{shot['id']} 引用了未知角色")
-        videos = [x for x in shots if x.get("visual_mode") == "video"]
-        plan = s.get("visual_plan", {})
-        video_cfg = c.get("video_generation", {})
-        if videos and plan.get("video_backend") != "spritekit":
-            if not video_cfg.get("enabled", True):
-                result.append("请先启用图生视频")
-            if len(videos) > int(
-                len(shots)
-                * plan.get("max_video_ratio", video_cfg.get("max_video_ratio", 0.3))
-            ):
-                result.append("视频镜头超过项目比例限制（向下取整）")
-            validate_video_shot_budget(
-                shots, c.get("video_generation", {}), s.get("visual_plan", {})
-            )
+        check_story(s)
         sub = c.get("subtitles", {})
         if sub.get("burn_in") and not sub.get("enabled", True):
             result.append("烧录前请先启用字幕")
@@ -216,26 +201,18 @@ def errors(data):
 
 def check_paths(c):
     t = c["tts"]
-    v = c.get("video_generation", {})
     if t.get("cli_path", "yovoice") != "yovoice":
         raise ValueError("本地工作台仅从 PATH 调用 yovoice")
-    if (
-        v.get("api_key_env", "DASHSCOPE_API_KEY") != "DASHSCOPE_API_KEY"
-        or v.get("workspace_id_env", "DASHSCOPE_WORKSPACE_ID")
-        != "DASHSCOPE_WORKSPACE_ID"
-        or t.get("serve", {}).get("token_env", "YOVOICE_API_TOKEN")
-        != "YOVOICE_API_TOKEN"
-    ):
+    if t.get("serve", {}).get("token_env", "YOVOICE_API_TOKEN") != "YOVOICE_API_TOKEN":
         raise ValueError("工作台仅支持默认凭据环境变量")
-    if v.get("base_url") or not re.fullmatch(
+    if not re.fullmatch(
         r"http://(localhost|127\.0\.0\.1):\d+",
         t.get("serve", {}).get("base_url", "http://127.0.0.1:8080"),
     ):
-        raise ValueError("工作台仅支持本机 YoVoice 和默认 Wan 服务地址")
+        raise ValueError("工作台仅支持本机 YoVoice")
     for value, suffix in [
         (c.get("output", "build/final.mp4"), ".mp4"),
         (c.get("subtitles", {}).get("output_srt", "build/subtitles.srt"), ".srt"),
-        (v.get("state_file", "build/wan_video_jobs.json"), ".json"),
     ]:
         if (
             not isinstance(value, str)
@@ -277,6 +254,52 @@ def inventory(path):
     )
 
 
+def shot_inventory(path, story):
+    try:
+        timeline = read_voice_timeline(path / "build/voice_timeline.json")
+    except ProjectError:
+        timeline = {}
+    info = {}
+    for shot in story["shots"]:
+        sid = shot["id"]
+        if not re.fullmatch(r"[\w-]+", sid):
+            continue
+        entry = timeline.get(sid, {})
+        folder = path / "history" / sid
+        previous = {}
+        if folder.is_dir() and folder.resolve().is_relative_to(path.resolve()):
+            for item in sorted(folder.iterdir(), reverse=True):
+                if (
+                    item.is_dir()
+                    and not item.is_symlink()
+                    and re.fullmatch(r"[0-9-]+", item.name)
+                ):
+                    previous[item.name] = (
+                        item / "build/previews" / f"{sid}.mp4"
+                    ).is_file()
+        try:
+            current = entry.get("voice_signature") == voice_signature(shot)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            current = False
+        info[sid] = {
+            "voice_current": current,
+            "seconds": entry.get("duration_sec") if current else None,
+            "backups": previous,
+        }
+    return info
+
+
+@app.get("/api/history-preview/{name}/{sid}/{stamp}")
+def previous_preview(name: str, sid: str, stamp: str):
+    path = project(name)
+    if not re.fullmatch(r"[\w-]+", sid) or not re.fullmatch(r"[0-9-]+", stamp):
+        raise HTTPException(404)
+    clip = path / "history" / sid / stamp / "build/previews" / f"{sid}.mp4"
+    if clip.resolve() != path.resolve() / clip.relative_to(path) or not clip.is_file():
+        raise HTTPException(404)
+    return FileResponse(clip)
+
+
 @app.get("/api/project/{name}")
 def open_project(name: str):
     path = project(name)
@@ -285,6 +308,15 @@ def open_project(name: str):
         "data": data,
         "revision": revision(data),
         "files": inventory(path),
+        "sources": [
+            p.parent.name
+            for p in (path / "animation/shots").glob("*/render.py")
+            if p.is_file()
+        ],
+        "tasks": [
+            p.stem for p in (path / "build/visual_tasks").glob("*.json") if p.is_file()
+        ],
+        "shot_info": shot_inventory(path, data["story"]),
         "versions": sorted(
             (p.stem for p in (HISTORY / name).glob("*.json")), reverse=True
         ),
@@ -338,6 +370,11 @@ async def save(name: str, payload: dict):
         backup.mkdir(parents=True, exist_ok=True)
         write(backup / f"{time.time_ns()}.json", old)
     for folder in [
+        "assets/backgrounds",
+        "assets/sfx",
+        "animation/shots",
+        "animation/shared",
+        "animation/sfx",
         "assets/images",
         "assets/videos",
         "assets/reference",
@@ -357,105 +394,6 @@ async def save(name: str, payload: dict):
     return open_project(name)
 
 
-def video_context(name, shot_id, rev):
-    idle()
-    path = project(name)
-    data = load(path)
-    if revision(data) != rev:
-        raise HTTPException(409, "请重新加载项目")
-    if not re.fullmatch(r"[\w-]+", shot_id) or any(p.is_symlink() for p in path.rglob("*")):
-        raise HTTPException(400, "镜头 ID 无效或项目包含符号链接")
-    for index, shot in enumerate(data["story"]["shots"]):
-        if shot["id"] == shot_id and shot.get("visual_mode") == "video":
-            return path, data, index
-    raise HTTPException(404, "未找到视频分镜")
-
-
-@app.get("/api/animation/{name}/{shot_id}")
-def animation_task(name: str, shot_id: str, rev: str):
-    path, data, i = video_context(name, shot_id, rev)
-    story, config = data["story"], data["config"]
-    shots = story["shots"]
-    shot = shots[i]
-    video = config["video"]
-    voice, image = find_voice(path, shot_id), find_image(path, shot_id)
-    try:
-        outgoing = (get_transition_for_shot(shots[i + 1], config.get("transitions", {}))[1]
-                    if i + 1 < len(shots) else 0)
-        tail = float(config.get("timing", {}).get("tail_padding_sec", 0.8))
-        duration = (probe_duration(voice, require_tool("ffprobe")) + max(tail, outgoing)
-                    if voice else shot["video_duration_sec"])
-        timeline = read_voice_timeline(path / "build/voice_timeline.json") if voice else {}
-        cues = matched_events(shot, timeline) if shot_id in timeline else []
-    except (ProjectError, ValueError) as exc:
-        raise HTTPException(422, str(exc)) from exc
-    return {
-        "project": str(path), "shot": shot,
-        "scene": next((x for x in story.get("scenes", []) if x["id"] == shot.get("scene_id")), None),
-        "characters": story.get("characters", []), "style": story.get("style_guide"),
-        "continuity_bible": story.get("continuity_bible"),
-        "previous_end": shots[i-1].get("continuity") if i else None,
-        "next_intent": shots[i+1].get("visual_description") if i+1 < len(shots) else None,
-        "keyframe": str(image) if image else None, "voice": str(voice) if voice else None,
-        "voice_timeline": cues, "duration_sec": round(duration, 6),
-        "duration_source": "配音与留白" if voice else "预计时长，未生成配音",
-        "width": video["width"], "height": video["height"], "fps": video["fps"],
-        "frames": math.ceil(duration * video["fps"] - 1e-8),
-        "output": f"build/animation/{shot_id}/{shot_id}.mp4",
-    }
-
-
-def inspect_clip(file):
-    try:
-        result = subprocess.run([
-            require_tool("ffprobe"), "-v", "error", "-protocol_whitelist", "file",
-            "-f", "mov", "-select_streams", "V:0", "-show_entries",
-            "stream=codec_name,duration,width,height:format_tags=major_brand",
-            "-of", "json", str(file),
-        ], capture_output=True, timeout=15, check=True)
-        info = json.loads(result.stdout)
-        stream = info["streams"][0]
-        duration = float(stream["duration"])
-        if (not info["format"]["tags"]["major_brand"].strip().startswith(("iso", "mp4", "avc", "M4V"))
-                or not stream.get("codec_name") or not math.isfinite(duration)
-                or duration <= 0 or min(stream["width"], stream["height"]) <= 0):
-            raise ValueError
-        return stream
-    except (subprocess.SubprocessError, ValueError, KeyError, IndexError, ProjectError) as exc:
-        raise HTTPException(422, "无法识别有效的 MP4 视频轨，请检查文件及 ffprobe") from exc
-
-
-@app.put("/api/animation/{name}/{shot_id}")
-async def import_clip(name: str, shot_id: str, rev: str, request: Request, replace: bool = False):
-    path, _, _ = video_context(name, shot_id, rev)
-    folder = path / "assets/videos"
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"{shot_id}.mp4"
-    original = target.stat() if target.exists() else None
-    if original and not replace:
-        raise HTTPException(409, "已存在视频，请刷新并确认替换")
-    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
-        temp = Path(tmp.name)
-    try:
-        with temp.open("wb") as out:
-            async for chunk in request.stream():
-                if out.tell() + len(chunk) > 512 * 1024**2:
-                    raise HTTPException(413, "单镜文件超过 512 MiB")
-                out.write(chunk)
-        info = await asyncio.to_thread(inspect_clip, temp)
-        video_context(name, shot_id, rev)
-        if original != (target.stat() if target.exists() else None):
-            raise HTTPException(409, "视频已变化，请刷新后重试")
-        if original:
-            backup = HISTORY / name / "videos"
-            backup.mkdir(parents=True, exist_ok=True)
-            os.link(target, backup / f"{shot_id}-{time.time_ns()}.mp4")
-        os.replace(temp, target)
-        return info
-    finally:
-        temp.unlink(missing_ok=True)
-
-
 @app.get("/api/media/{name}/{file:path}")
 def media(name: str, file: str):
     path = project(name)
@@ -468,6 +406,8 @@ async def execute(job, path, action):
     proc = None
     try:
         script, *args = ACTIONS[action]
+        if job["shot"]:
+            args[args.index("--all") :] = ["--shot", job["shot"]]
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-u",
@@ -504,10 +444,16 @@ async def start(name: str, action: str, payload: dict):
     data = load(path)
     if revision(data) != payload.get("revision"):
         raise HTTPException(409, "请先重新加载已保存的项目")
-    if action == "video" and payload.get("confirm") is not True:
-        raise HTTPException(400, "请确认付费视频生成")
-    if action in ("video", "video-plan") and data["story"].get("visual_plan", {}).get("video_backend") == "spritekit":
-        raise HTTPException(409, "SpriteKit 模式请手动导入分镜视频")
+    sid = payload.get("shot")
+    if sid is not None and (
+        "--all" not in ACTIONS[action]
+        or not isinstance(sid, str)
+        or not re.fullmatch(r"[\w-]+", sid)
+        or sid not in {s["id"] for s in data["story"]["shots"]}
+    ):
+        raise HTTPException(422, "任务或分镜 ID 无效")
+    if action == "visual-render" and payload.get("trusted") is not True:
+        raise HTTPException(400, "仅运行可信项目中的 Python 分镜源码")
     if any(p.is_symlink() for p in path.rglob("*")):
         raise HTTPException(400, "任务项目中不支持符号链接")
     problems = errors(data)
@@ -516,7 +462,12 @@ async def start(name: str, action: str, payload: dict):
     key = str(time.time_ns())
     if len(jobs) >= 10:
         jobs.pop(next(iter(jobs)))
-    jobs[key] = {"name": name, "log": [action], "code": None}
+    jobs[key] = {
+        "name": name,
+        "shot": sid,
+        "log": [action + " " + (sid or "")],
+        "code": None,
+    }
     active = asyncio.create_task(execute(jobs[key], path, action))
     return key
 

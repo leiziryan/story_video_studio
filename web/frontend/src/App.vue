@@ -2,7 +2,6 @@
 import { computed, ref, watch, onMounted } from "vue";
 import { ElMessage } from "element-plus";
 import Ajv from "ajv";
-import AnimationTask from "./AnimationTask.vue";
 import Fields from "./Fields.vue";
 
 const tabs = [
@@ -77,18 +76,39 @@ const controls = computed(() => {
     ),
   };
 });
-const spritekit = computed(() => s.value?.visual_plan?.video_backend === "spritekit");
-const actions = computed(() => ({
-  prepare: "生成配音清单",
-  "tts-plan": "配音预检",
-  tts: "生成配音",
-  ...(spritekit.value ? {} : {
-    "video-plan": "Wan 预检",
-    video: "Wan 生成视频（付费）",
-  }),
-  validate: "检查素材",
-  render: "合成成片",
-}));
+const steps = [
+  { title: "配音", buttons: [["prepare","生成配音清单"],["tts-plan","配音预检"],["tts","生成全部配音"]] },
+  { title: "分镜", buttons: [["visual-prepare","准备分镜任务"],["visual-render","渲染缺失素材"],["preview","生成全部预览"]] },
+  { title: "成片", buttons: [["validate","检查素材"],["subtitles","生成字幕"],["render","合成成片"]] },
+];
+const locked = computed(() => busy.value || dirty.value || jsonEdited.value || pending.value || !!state.value.length || !revision.value);
+const sources = ref<string[]>([]), tasks = ref<string[]>([]);
+const shotInfo = ref<Record<string,any>>({});
+function voiceStatus(id:string) {
+  if (!asset(id,"voice")) return "待生成";
+  const info = shotInfo.value[id];
+  return info?.voice_current ? Number(info.seconds).toFixed(2)+" 秒" : "需更新";
+}
+const historyPath = (sid:string, v:string) =>
+  "/api/history-preview/"+encodeURIComponent(name.value)+"/"+encodeURIComponent(sid)+"/"+v;
+
+const previewPath = (id:string) => "build/previews/" + id + ".mp4";
+const hasPreview = (id:string) => files.value.includes(previewPath(id));
+function inventory(r:any) {
+  sources.value = r.sources;
+  tasks.value = r.tasks;
+  shotInfo.value = r.shot_info;
+  files.value = r.files;
+  stamp.value = Date.now();
+}
+function syncCount() {
+  s.value.visual_plan ??= {video_backend:"python"};
+  s.value.visual_plan.max_video_shots = videos.value.length;
+}
+function editShot(i:number) {
+  index.value = i;
+  navigate(2);
+}
 const stamp = ref(Date.now());
 const media = (path: string) =>
   "/api/media/" +
@@ -156,7 +176,7 @@ function accept(n: string, r: any) {
   data.value = r.data;
   revision.value = r.revision;
   disk.value = JSON.stringify(r.data);
-  files.value = r.files;
+  inventory(r);
   versions.value = r.versions;
   stamp.value = Date.now();
   jsonEdited.value = false;
@@ -352,7 +372,10 @@ function addShot() {
         ? "continuous_action"
         : "location_change";
   }
+  x.sfx_notes = [];
+  if (x.animation) x.animation = {action:"", beats:[]};
   a.push(x);
+  syncCount();
   index.value = a.length - 1;
 }
 function removeShot() {
@@ -370,6 +393,9 @@ function removeShot() {
       x.continuity.context_shot_ids || []
     ).filter((k) => k !== old.id);
   });
+  if (c.value.audio?.sound_effects)
+    c.value.audio.sound_effects = c.value.audio.sound_effects.filter((e) => e.shot_id !== old.id);
+  syncCount();
   relink();
 }
 function mode(video: boolean) {
@@ -380,29 +406,28 @@ function mode(video: boolean) {
     q.start_state = q.frame_state;
     q.end_state = copy(q.frame_state);
     delete q.frame_state;
-    q.wan_start_frame_source = "shot_keyframe";
     Object.assign(x, {
-      visual_mode: "video",
-      camera_motion: "none",
-      video_priority: "should",
-      video_duration_sec: 5,
-      video_prompt: "",
-      video_negative_prompt: "变形、闪烁、水印、字幕",
+      visual_mode: "video", camera_motion: "none",
+      animation: {action: x.visual_description || "", beats: []},
     });
   } else {
     q.frame_state = q.start_state;
     delete q.start_state;
     delete q.end_state;
-    delete q.wan_start_frame_source;
-    delete x.video_duration_sec;
-    delete x.video_prompt;
-    delete x.video_negative_prompt;
-    Object.assign(x, {
-      visual_mode: "image",
-      camera_motion: "zoom_in",
-      video_priority: "none",
-    });
+    delete x.animation;
+    Object.assign(x, {visual_mode: "image", camera_motion: "zoom_in"});
   }
+  syncCount();
+}
+function removeEvent(i:number) {
+  const [old] = shot.value.voice_events.splice(i,1);
+  const a = shot.value.animation;
+  if (a?.beats) a.beats = a.beats.filter((b) => b.event_id !== old.id);
+}
+function addBeat() {
+  const x = shot.value;
+  x.animation.beats ??= [];
+  x.animation.beats.push({event_id:x.voice_events[0].id, action:""});
 }
 function addEvent() {
   let a = shot.value.voice_events,
@@ -426,9 +451,14 @@ function speaker(e: any) {
       : "dialogue";
 }
 async function refresh() {
-  let r = await api("project/" + encodeURIComponent(name.value));
-  files.value = r.files;
-  stamp.value = Date.now();
+  const n = name.value;
+  const r = await api("project/" + encodeURIComponent(n));
+  if (n !== name.value) return;
+  inventory(r);
+  if (revision.value !== r.revision) {
+    if (!dirty.value && !jsonEdited.value) accept(n,r);
+    else ElMessage.warning("磁盘配置已更新。当前草稿已保留，请先导出草稿再重新加载。");
+  }
 }
 function listen(id: string) {
   busy.value = true;
@@ -450,26 +480,20 @@ function listen(id: string) {
     log.value += "日志连接中断，请刷新项目查看状态";
   };
 }
-async function run(action: string) {
-  if (
-    action === "video" &&
-    !confirm(
-      "将调用 Wan 生成视频并可能产生费用。请先核对视频预检结果，确认继续？",
-    )
-  )
-    return;
-  if (
-    ["tts", "render"].includes(action) &&
-    !confirm("将运行本地任务并更新生成文件，继续？")
-  )
-    return;
+async function run(action: string, sid?:string) {
+  if (locked.value) return;
+  if (action === "visual-render" && !confirm(
+    "将执行该项目的 Python 源码，请确认来源可信。" +
+    (sid ? " 将备份并替换 " + sid + " 的正式素材。" : " 已有素材会跳过。")
+  )) return;
+  if (["tts","render"].includes(action) && !confirm("将运行本地任务并更新生成文件，继续？")) return;
   busy.value = true;
   try {
     listen(
       await api(
         "run/" + encodeURIComponent(name.value) + "/" + action,
         "POST",
-        { revision: revision.value, confirm: action === "video" },
+        { revision: revision.value, shot: sid, trusted: action === "visual-render" },
       ),
     );
   } catch {
@@ -493,7 +517,7 @@ onMounted(async () => {
   for (const k of ["story", "config"])
     checks[k] = ajv.compile(meta.value.schemas[k]);
   if (meta.value.projects.length)
-    await open(meta.value.projects[0]).catch(() => {});
+    await open(meta.value.projects.includes("demo") ? "demo" : meta.value.projects[0]).catch(() => {});
   if (!data.value) wizard();
 });
 window.onbeforeunload = (e) => {
@@ -536,8 +560,7 @@ window.onbeforeunload = (e) => {
         <h1>{{ s.project_title || name }}</h1>
       </div>
       <span class="grow" /><span class="badge"
-        >{{ s.shots.length }} 镜　·　{{ events.length }} 条配音　·　视频
-        {{ videos.reduce((a, x) => a + x.video_duration_sec, 0) }} 秒</span
+        >{{ s.shots.length }} 镜　·　{{ events.length }} 条配音　·　动画 {{ videos.length }} 镜</span
       >
     </div>
     <nav>
@@ -570,28 +593,13 @@ window.onbeforeunload = (e) => {
         <template v-if="s.visual_plan"
           ><div class="fields">
             <div>
-              <label>视频来源</label>
-              <select :value="s.visual_plan.video_backend || 'wan'"
-                @change="s.visual_plan.video_backend = ($event.target as HTMLSelectElement).value">
-                <option value="spritekit">SpriteKit · 手动导入</option>
-                <option value="wan">Wan · 付费生成</option>
-              </select>
+              <label>角色与动画</label>
+              <p>Python 程序化绘本 · 默认关闭嘴型</p>
             </div>
             <div>
-              <label>{{ spritekit ? '指定动画镜头数' : '视频镜头上限' }}</label
-              ><input
-                type="number"
-                min="0" v-model.number="s.visual_plan.max_video_shots"
-              />
-              <small v-if="spritekit">当前 {{ videos.length }} 镜。修改目标数后需重新策划或手动调整分镜。</small>
-            </div>
-            <div v-if="!spritekit">
-              <label>视频占比上限（0–1）</label
-              ><input
-                type="number"
-                step=".05"
-                v-model.number="s.visual_plan.max_video_ratio"
-              />
+              <label>指定动画镜头数</label>
+              <input type="number" min="0" v-model.number="s.visual_plan.max_video_shots"/>
+              <small>当前 {{ videos.length }} 镜。切换分镜类型会同步实际数量。</small>
             </div></div></template
         ><template v-if="s.style_guide"
           ><label>视觉风格</label><input v-model="s.style_guide.visual_style"
@@ -629,8 +637,8 @@ window.onbeforeunload = (e) => {
               分辨率: c.video.width + 'x' + c.video.height,
               帧率: c.video.fps,
               视觉: s.style_guide?.visual_style,
-              video_backend: spritekit ? 'spritekit' : 'wan',
-              [spritekit ? '指定动画镜头数' : '视频预算上限']: s.visual_plan?.max_video_shots,
+              video_backend: 'python',
+              指定动画镜头数: s.visual_plan?.max_video_shots,
             })
           "
           @focus="($event.target as HTMLTextAreaElement).select()"
@@ -731,22 +739,28 @@ window.onbeforeunload = (e) => {
       <section :key="shot.id">
         <div class="line">
           <h2>{{ shot.title }}</h2>
-          <small>{{ shot.id }}</small>
+          <small>{{ shot.id }} · 已保存配音 {{ voiceStatus(shot.id) }}</small>
         </div>
         <template v-if="tab === 2">
-          <video
-            v-if="asset(shot.id, 'videos')"
-            controls
-            :src="media(asset(shot.id, 'videos'))"
-          /><img
-            class="preview"
-            v-else-if="asset(shot.id)"
-            :src="media(asset(shot.id))"
-          />
-          <AnimationTask v-if="shot.visual_mode === 'video'"
-            :key="name + '/' + shot.id + revision" :project="name" :revision="revision" :id="shot.id"
-            :exists="!!asset(shot.id, 'videos')" :disabled="busy || dirty || jsonEdited || !revision"
-            @imported="refresh" />
+          <video v-if="hasPreview(shot.id)" controls :src="media(previewPath(shot.id))"/>
+          <video v-else-if="shot.visual_mode==='video' && asset(shot.id,'videos')" controls :src="media(asset(shot.id,'videos'))"/>
+          <img v-else-if="shot.visual_mode==='image' && asset(shot.id)" class="preview" :src="media(asset(shot.id))"/>
+          <p>{{ hasPreview(shot.id) ? '最近一次预览 · 配音、音效与字幕' : '尚无带声预览' }}　·　{{ sources.includes(shot.id) ? '源码就绪' : '待 Codex 创作' }}</p>
+          <div class="line wrap">
+            <button :disabled="locked" @click="run('visual-prepare',shot.id)">准备本镜任务</button>
+            <button :disabled="locked" @click="run('backup',shot.id)">备份本镜</button>
+            <button :disabled="locked || !sources.includes(shot.id)" @click="run('visual-render',shot.id)">渲染本镜</button>
+            <button :disabled="locked" @click="run('preview',shot.id)">更新预览</button>
+            <button :disabled="busy" @click="refresh">重新扫描</button>
+          </div>
+          <small>返工直接告诉 Codex 项目名、镜头 ID 和修改要求。修改后重新扫描。</small>
+          <details v-if="Object.keys(shotInfo[shot.id]?.backups || {}).length"><summary>分镜备份与旧版预览</summary>
+            <div v-for="(playable,v) in shotInfo[shot.id].backups" :key="v">
+              <small>history/{{ shot.id }}/{{ v }}/</small>
+              <a v-if="playable" :href="historyPath(shot.id,String(v))" target="_blank" rel="noopener">查看旧版</a>
+            </div>
+          </details>
+          <pre v-if="log">{{ log }}</pre>
           <label>标题</label><input v-model="shot.title" /><label>场景</label
           ><select v-model="shot.scene_id" @change="relink">
             <option v-for="x in s.scenes" :key="x.id" :value="x.id">
@@ -771,15 +785,30 @@ window.onbeforeunload = (e) => {
                 视频分镜
               </button>
             </div>
-            <template v-if="shot.visual_mode === 'video'"
-              ><label>时长（2–15 秒）</label
-              ><input
-                type="number"
-                v-model.number="shot.video_duration_sec"
-              /><label>视频提示词</label
-              ><textarea v-model="shot.video_prompt" /><label>负面提示词</label
-              ><textarea v-model="shot.video_negative_prompt" />
+            <template v-if="shot.visual_mode === 'video'">
+              <button v-if="!shot.animation" @click="shot.animation={action:'',beats:[]}">添加动作设计</button>
+              <template v-else>
+                <label>主要动作 · 时长由配音和转场决定</label><textarea v-model="shot.animation.action"/>
+                <div class="fields">
+                  <div><label>情绪与表情</label><input v-model="shot.animation.expression"/></div>
+                  <div><label>环境变化</label><input v-model="shot.animation.environment"/></div>
+                </div>
+                <label>镜头运动</label><input v-model="shot.animation.camera"/>
+                <label>动作与台词</label>
+                <div v-for="(beat,j) in shot.animation.beats" :key="j" class="panel">
+                  <select v-model="beat.event_id"><option v-for="e in shot.voice_events" :key="e.id" :value="e.id">{{ e.id }} · {{ e.text }}</option></select>
+                  <input v-model="beat.action" placeholder="这句台词对应的动作"/>
+                  <button class="link" @click="shot.animation.beats.splice(j,1)">移除动作</button>
+                </div>
+                <button :disabled="!shot.voice_events?.length" @click="addBeat">＋ 关联动作</button>
+              </template>
             </template>
+            <label>音效建议（每行一条）</label>
+            <textarea :value="(shot.sfx_notes || []).join('\n')" @change="shot.sfx_notes=($event.target as HTMLTextAreaElement).value.split('\n').filter(Boolean)"/>
+            <div v-for="fx in c.audio?.sound_effects?.filter(e=>e.shot_id===shot.id)" class="panel">
+              <small>{{ fx.file }} · {{ fx.offset_sec || 0 }} 秒</small>
+              <audio v-if="files.includes(fx.file)" controls :src="media(fx.file)"/>
+            </div>
             <label>连续性 · continuity</label
             ><textarea
               rows="10"
@@ -807,12 +836,17 @@ window.onbeforeunload = (e) => {
               {{ events.filter((e) => e.speaker_id === v.id).length }}</small
             >
           </div>
+          <div class="line wrap">
+            <button :disabled="locked" @click="run('tts',shot.id)">生成本镜配音</button>
+            <button :disabled="locked" @click="run('preview',shot.id)">更新本镜预览</button>
+          </div>
+          <pre v-if="log">{{ log }}</pre>
           <audio v-if="play(shot.id)" :src="media(play(shot.id))" controls />
           <template v-if="shot.voice_events && s.voice_cast">
             <div v-for="(e, i) in shot.voice_events" :key="e.id" class="panel">
               <div class="line">
                 <small>{{ e.id }}</small
-                ><button class="link" @click="shot.voice_events.splice(i, 1)">
+                ><button class="link" @click="removeEvent(Number(i))">
                   移除
                 </button>
               </div>
@@ -893,24 +927,13 @@ window.onbeforeunload = (e) => {
           <h2>素材检查</h2>
           <button @click="refresh">重新扫描</button>
         </div>
-        <p>
-          在外部生成图片后放入 assets/images/，文件名使用分镜
-          ID。扫描仅检查非空文件，解码检查请运行「检查素材」。
-        </p>
-        <div v-for="x in s.shots" :key="x.id" class="panel">
-          <b>{{ x.id }} · {{ x.title }}</b>
-          <p>
-            图片 {{ asset(x.id) ? "✓" : "缺失" }}　{{
-              x.visual_mode === "video"
-                ? asset(x.id, "videos")
-                  ? "视频 ✓"
-                  : "视频缺失"
-                : ""
-            }}　音轨 {{ play(x.id) ? "✓" : "缺失" }}
-          </p>
-          <small v-for="e in x.voice_events" :key="e.id"
-            >{{ e.id }} {{ play(e.id) ? "✓" : "待生成" }}　</small
-          >
+        <p>已生成 {{ s.shots.filter(x=>hasPreview(x.id)).length }} / {{ s.shots.length }} 镜预览。扫描只检查文件是否存在。</p>
+        <div v-for="(x,i) in s.shots" :key="x.id" class="panel">
+          <div class="line wrap"><b>{{ x.id }} · {{ x.title }}</b>
+            <button class="link" @click="editShot(Number(i))">{{ hasPreview(x.id) ? '查看预览' : '编辑分镜' }}</button>
+          </div>
+          <small>配音 {{ voiceStatus(x.id) }}　任务 {{ tasks.includes(x.id) ? '✓' : '—' }}　源码 {{ sources.includes(x.id) ? '✓' : '—' }}　
+            {{ x.visual_mode === 'video' ? '动画' : '图片' }} {{ asset(x.id,x.visual_mode==='video'?'videos':'images') ? '✓' : '—' }}</small>
         </div>
         <p v-for="(v, id) in c.tts.voices" :key="id">
           {{ id }} · {{ v.reference || v.voice_id }}
@@ -935,21 +958,15 @@ window.onbeforeunload = (e) => {
       </section>
       <section>
         <h2>生产任务</h2>
-        <p>
-          {{
-            dirty ? "请先保存项目。" : "任务按磁盘配置串行执行。"
-          }}{{ spritekit ? "视频请在分镜编辑页手动导入。" : "Wan 预检不会提交生成任务。" }}字幕在合成阶段生成。
-        </p>
-        <div class="line wrap">
-          <button
-            v-for="(v, k) in actions"
-            :key="k"
-            @click="run(String(k))"
-            :class="{ primary: k === 'render' }"
-            :disabled="busy || dirty || pending || !!state.length"
-          >
-            {{ v }}
-          </button>
+        <p>{{ dirty ? "请先保存项目。" : "每一步单独启动，完成后停止。" }}</p>
+        <div v-for="(step,i) in steps" class="stage" :key="step.title">
+          <h3>{{ i+1 }} · {{ step.title }}</h3>
+          <p v-if="i===0">试听后可在「配音与字幕」单独重做。</p>
+          <p v-if="i===1">准备任务后，告诉 Codex「制作 {{ name }} 的全部分镜、音效和预览」。完成后重新扫描。渲染按钮只运行已有源码。</p>
+          <div class="line wrap">
+            <button v-for="[action,label] in step.buttons" :key="action" :class="{primary:action==='render'}"
+              :disabled="locked || (action==='visual-render' && !sources.length)" @click="run(action)">{{ label }}</button>
+          </div>
         </div>
         <pre>{{ log || "等待运行任务" }}</pre>
         <video

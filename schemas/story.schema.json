@@ -195,24 +195,31 @@
             },
             "minItems": 0
           },
-          "video_duration_sec": {
-            "type": "integer",
-            "minimum": 2,
-            "maximum": 15
+          "animation": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {"type": "string", "pattern": "\\S"},
+              "expression": {"type": "string"},
+              "environment": {"type": "string"},
+              "camera": {"type": "string"},
+              "beats": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["event_id", "action"],
+                  "properties": {
+                    "event_id": {"type": "string"},
+                    "action": {"type": "string", "minLength": 1}
+                  }
+                }
+              }
+            }
           },
+          "sfx_notes": {"type": "array", "items": {"type": "string"}},
           "estimated_seconds": {
             "type": "number",
             "exclusiveMinimum": 0
-          },
-          "video_prompt": {
-            "type": "string",
-            "minLength": 1,
-            "pattern": "\\S"
-          },
-          "video_negative_prompt": {
-            "type": "string",
-            "minLength": 1,
-            "pattern": "\\S"
           },
           "continuity": {
             "type": "object"
@@ -232,11 +239,6 @@
           "type": "integer",
           "minimum": 0
         },
-        "max_video_ratio": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
         "image_resolution": {
           "type": "string",
           "pattern": "^[1-9][0-9]*x[1-9][0-9]*$"
@@ -244,8 +246,7 @@
         "video_backend": {
           "type": "string",
           "enum": [
-            "spritekit",
-            "wan"
+            "python"
           ]
         }
       }
@@ -274,6 +275,11 @@
     "properties": {
       "shots": {
         "items": {
+          "if": {"properties": {"visual_mode": {"const": "video"}}},
+          "then": {
+            "required": ["animation", "camera_motion"],
+            "properties": {"camera_motion": {"const": "none"}}
+          },
           "required": [
             "scene_id",
             "image_prompt",

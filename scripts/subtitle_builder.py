@@ -210,7 +210,7 @@ def main() -> int:
     parser.add_argument("project_dir", type=Path)
     args = parser.parse_args()
     try:
-        from render import get_transition_for_shot, valid_number
+        from render import timeline_layout, valid_number
 
         project_dir = args.project_dir.resolve()
         story, config = get_project_files(project_dir)
@@ -222,12 +222,7 @@ def main() -> int:
             raise ProjectError("subtitles 必须是 JSON 对象")
 
         ffprobe = require_tool("ffprobe")
-        shot_ids: list[str] = []
         voice_timeline_data = read_voice_timeline(project_dir / "build" / "voice_timeline.json")
-        transitions = [
-            get_transition_for_shot(shots[index], config.get("transitions", {}))
-            for index in range(1, len(shots))
-        ]
         timing_cfg = config.get("timing", {})
         tail = valid_number(
             timing_cfg.get("tail_padding_sec", 0.8),
@@ -240,16 +235,10 @@ def main() -> int:
             if voice_path is None:
                 raise ProjectError(f"缺少分镜语音轨道 WAV：assets/voice/{shot_id}.wav")
             duration = probe_duration(voice_path, ffprobe)
-            shot_ids.append(shot_id)
-            outgoing = transitions[index][1] if index < len(transitions) else 0.0
-            shot_durations.append(duration + max(tail, outgoing))
-
-        shot_starts: dict[str, float] = {}
-        cursor = 0.0
-        for index, shot_id in enumerate(shot_ids):
-            shot_starts[shot_id] = cursor
-            if index < len(shots) - 1:
-                cursor += shot_durations[index] - transitions[index][1]
+            shot_durations.append(duration)
+        _, _, shot_starts, _ = timeline_layout(
+            shots, shot_durations, config.get("transitions", {}), tail
+        )
 
         srt_text = build_srt(shots, shot_starts, subtitle_cfg, voice_timeline_data)
         srt_path = project_dir / str(subtitle_cfg.get("output_srt", "build/subtitles.srt"))

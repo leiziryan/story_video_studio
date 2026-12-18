@@ -8,11 +8,8 @@
   "tts": {
     "label": "配音"
   },
-  "video_generation": {
-    "label": "图生视频"
-  },
   "animation": {
-    "label": "运镜"
+    "label": "静态图运镜"
   },
   "audio": {
     "label": "混音"
@@ -84,14 +81,8 @@
   "model": {
     "label": "模型"
   },
-  "resolution": {
-    "label": "视频分辨率"
-  },
   "max_video_shots": {
-    "label": "视频镜头上限"
-  },
-  "max_video_ratio": {
-    "label": "视频占比上限"
+    "label": "指定动画镜头数"
   },
   "output": {
     "label": "成片路径"
@@ -110,5 +101,8 @@
   },
   "hardware_fallback": {
     "label": "硬件预检失败时使用 libx264"
+  },
+  "sound_effects": {
+    "label": "分镜音效"
   }
 }

@@ -305,3 +305,11 @@ audio {
     padding: 8px;
   }
 }
+.stage {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.stage h3 { margin: 0 0 12px; font-size: 16px; color: var(--ink); }
+.stage p { font-size: 14px; color: var(--muted); }
+details { margin-top: 12px; overflow-wrap: anywhere; }
+summary { cursor: pointer; color: var(--accent); }

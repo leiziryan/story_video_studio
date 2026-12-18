@@ -236,7 +236,7 @@ def render_video_source_clip(
     duration: float,
     video: dict[str, Any],
 ) -> None:
-    """Normalize a generated Wan clip to the voice-track-driven shot duration."""
+    """Normalize a generated clip to the voice-track-driven shot duration."""
     width = int(video.get("width", 1024))
     height = int(video.get("height", 1344))
     fps = int(video.get("fps", 24))
@@ -297,8 +297,7 @@ def resolve_visual_mode(
             return "image"
         raise ProjectError(
             f"分镜 {shot_id} 标记为 video，但缺少 assets/videos/{shot_id}.mp4。"
-            f"请先导入 {shot_id}.mp4，"
-            "或设置 video_generation.fallback_to_image=true 允许静态图回退。"
+            f"请先渲染 {shot_id}。"
         )
     if image_path is None:
         raise ProjectError(f"缺少静态图：assets/images/{shot_id}.png（支持 png/jpg/jpeg/webp）")
@@ -474,6 +473,23 @@ def mux_video_audio(ffmpeg: str, video_path: Path, audio_path: Path, output_path
     ])
 
 
+def shot_duration(voice_duration, tail_padding, outgoing):
+    return voice_duration + max(tail_padding, outgoing)
+
+
+def timeline_layout(shots, voice_durations, transitions_config, tail_padding):
+    transitions = [get_transition_for_shot(s, transitions_config) for s in shots[1:]]
+    starts, durations = {}, []
+    cursor = 0.0
+    for i, (shot, voice) in enumerate(zip(shots, voice_durations, strict=True)):
+        outgoing = transitions[i][1] if i < len(transitions) else 0.0
+        duration = shot_duration(voice, tail_padding, outgoing)
+        starts[shot["id"]] = cursor
+        durations.append(duration)
+        cursor += duration - outgoing
+    return transitions, durations, starts, cursor
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="把静态图片/AI视频、旁白、字幕、转场和镜头运动合成为 MP4")
     parser.add_argument("project_dir", type=Path, help="项目目录，例如 projects/demo")
@@ -483,6 +499,8 @@ def main() -> int:
     try:
         story, config = get_project_files(project_dir)
         flatten_voice_events(story)
+        from visual_tasks import preflight
+        preflight(project_dir, story, config)
         shots = story["shots"]
 
         ffmpeg = require_tool("ffmpeg")
@@ -516,10 +534,6 @@ def main() -> int:
         voice_paths: list[Path] = []
         voice_durations: list[float] = []
         shot_ids: list[str] = []
-        video_generation_config = config.get("video_generation", {})
-        if not isinstance(video_generation_config, dict):
-            raise ProjectError("video_generation 必须是 JSON 对象")
-        fallback_to_image = bool(video_generation_config.get("fallback_to_image", False))
         for index, shot in enumerate(shots, start=1):
             if not isinstance(shot, dict):
                 raise ProjectError(f"第 {index} 个分镜必须是对象")
@@ -529,7 +543,7 @@ def main() -> int:
             seen.add(shot_id)
             image_path = find_image(project_dir, shot_id)
             video_path = find_video(project_dir, shot_id)
-            visual_mode = resolve_visual_mode(shot, image_path, video_path, fallback_to_image)
+            visual_mode = resolve_visual_mode(shot, image_path, video_path, False)
             voice_path = find_voice(project_dir, shot_id)
             if voice_path is None:
                 raise ProjectError(f"缺少分镜语音轨道：assets/voice/{shot_id}.wav（支持常见音频格式）")
@@ -540,23 +554,9 @@ def main() -> int:
             voice_durations.append(probe_duration(voice_path, ffprobe))
             shot_ids.append(shot_id)
 
-        # A transition entering shot i is assigned to the preceding clip's tail.
-        transitions: list[tuple[str, float]] = []
-        for index in range(1, len(shots)):
-            transitions.append(get_transition_for_shot(shots[index], transitions_config))
-
-        shot_durations: list[float] = []
-        for index, voice_duration in enumerate(voice_durations):
-            outgoing = transitions[index][1] if index < len(transitions) else 0.0
-            shot_durations.append(voice_duration + max(tail_padding, outgoing))
-
-        shot_starts: dict[str, float] = {}
-        cursor = 0.0
-        for index, shot_id in enumerate(shot_ids):
-            shot_starts[shot_id] = cursor
-            if index < len(shots) - 1:
-                cursor += shot_durations[index] - transitions[index][1]
-        total_duration = cursor + shot_durations[-1]
+        transitions, shot_durations, shot_starts, total_duration = timeline_layout(
+            shots, voice_durations, transitions_config, tail_padding
+        )
 
         build_dir = project_dir / "build"
         shot_dir = build_dir / "shots"
@@ -567,7 +567,7 @@ def main() -> int:
             if visual_modes[index] == "video":
                 source_video = video_paths[index]
                 if source_video is None:
-                    raise ProjectError(f"视频分镜 {shot_ids[index]} 缺少 Wan MP4")
+                    raise ProjectError(f"视频分镜 {shot_ids[index]} 缺少动画 MP4")
                 render_video_source_clip(
                     ffmpeg, ffprobe, shot_ids[index], source_video,
                     clip_path, shot_durations[index], video,
@@ -597,12 +597,12 @@ def main() -> int:
                 subtitle_config, voice_timeline_data,
             )
             srt_path.write_text(srt_text, encoding="utf-8-sig")
-            subtitle_path = srt_path
+            subtitle_path = srt_path if srt_text.strip() else None
             print(f"无标点语义片段字幕已生成：{srt_path}")
         if not burn_in:
             subtitle_for_video = None
         else:
-            if not subtitles_enabled or subtitle_path is None:
+            if not subtitles_enabled:
                 raise ProjectError("subtitles.burn_in=true 时必须同时设置 subtitles.enabled=true")
             subtitle_for_video = subtitle_path
 

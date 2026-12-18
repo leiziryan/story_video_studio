@@ -40,22 +40,32 @@ class WorkbenchTest(unittest.TestCase):
         template = self.client.get("/api/meta").json()["template"]
         for data in (template, studio.load(studio.ROOT / "projects/demo")):
             video = data["config"]["video"]
-            self.assertEqual((video["width"], video["height"], video["fps"]), (1024, 1344, 24))
+            self.assertEqual(
+                (video["width"], video["height"], video["fps"]), (1024, 1344, 24)
+            )
             self.assertEqual(data["story"]["aspect_ratio"], "16:21")
-            self.assertEqual(data["story"]["visual_plan"]["image_resolution"], "1024x1344")
+            self.assertEqual(
+                data["story"]["visual_plan"]["image_resolution"], "1024x1344"
+            )
 
     def test_demo_voice_events(self):
         demo = studio.load(studio.ROOT / "projects/demo")
         self.assertEqual(studio.errors(demo), [])
-        expected = [e["id"] for shot in demo["story"]["shots"] for e in shot["voice_events"]]
+        expected = [
+            e["id"] for shot in demo["story"]["shots"] for e in shot["voice_events"]
+        ]
         self.assertTrue(expected)
-        self.assertEqual([e["id"] for e in studio.flatten_voice_events(demo["story"])], expected)
+        self.assertEqual(
+            [e["id"] for e in studio.flatten_voice_events(demo["story"])], expected
+        )
 
     def test_voice_events_required_even_without_schema_version(self):
         self.data["story"].pop("schema_version")
         shot = self.data["story"]["shots"][0]
         del shot["voice_events"]
-        self.assertIn("voice_events", str(self.client.post("/api/check", json=self.data).json()))
+        self.assertIn(
+            "voice_events", str(self.client.post("/api/check", json=self.data).json())
+        )
         shot["voice_events"] = []
         self.assertEqual(studio.errors(self.data), [])
 
@@ -81,7 +91,7 @@ class WorkbenchTest(unittest.TestCase):
             self.client.post(
                 "/api/run/test/video", json={"revision": self.rev}
             ).status_code,
-            400,
+            404,
         )
         self.assertEqual(
             self.client.post("/api/run/test/bash", json={}).status_code, 404
@@ -109,8 +119,10 @@ class WorkbenchTest(unittest.TestCase):
         self.data["config"]["subtitles"]["margin_v"] = 601
         self.assertTrue(studio.errors(self.data))
 
-    def task(self, action):
-        r = self.client.post("/api/run/test/" + action, json={"revision": self.rev})
+    def task(self, action, **options):
+        r = self.client.post(
+            "/api/run/test/" + action, json={"revision": self.rev, **options}
+        )
         self.assertEqual(r.status_code, 200, r.text)
         log = self.client.get("/api/log/" + r.json()).text
         rows = [json.loads(l[6:]) for l in log.splitlines() if l.startswith("data: ")]
@@ -123,61 +135,120 @@ class WorkbenchTest(unittest.TestCase):
         cfg = self.data["config"]["video"]
         self.assertIn("16M", encoder_args(cfg))
         self.assertIn("8M", encoder_args(cfg, False))
-        with patch("render.run_command", side_effect=studio.ProjectError("unavailable")):
+        with patch(
+            "render.run_command", side_effect=studio.ProjectError("unavailable")
+        ):
             self.assertEqual(select_encoder("ffmpeg", cfg)["encoder"], "libx264")
             with self.assertRaises(studio.ProjectError):
                 select_encoder("ffmpeg", dict(cfg, hardware_fallback=False))
 
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
-    def test_manual_animation(self):
-        import subprocess
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg"
+    )
+    def test_python_animation(self):
+        from voice_timeline import voice_signature, write_voice_timeline
 
         shot = self.data["story"]["shots"][0]
         state = shot["continuity"].pop("frame_state")
-        shot["continuity"].update(start_state=state, end_state=state, wan_start_frame_source="shot_keyframe")
-        shot.update(visual_mode="video", video_prompt="低头", video_negative_prompt="晃动",
-                    video_duration_sec=5, camera_motion="none", video_priority="should")
-        self.data["config"]["video_generation"]["enabled"] = False
-        self.assertFalse(studio.errors(self.data))
-        saved = self.client.put(self.url, json={"revision": self.rev, "data": self.data})
+        shot["continuity"].update(start_state=state, end_state=state)
+        shot.update(
+            visual_mode="video",
+            animation={"action": "捧起小灯"},
+            camera_motion="none",
+            voice_events=[],
+            estimated_seconds=1,
+        )
+        self.data["story"]["visual_plan"]["max_video_shots"] = 1
+        saved = self.client.put(
+            self.url, json={"revision": self.rev, "data": self.data}
+        )
         self.assertEqual(saved.status_code, 200, saved.text)
-        rev = saved.json()["revision"]
-        url = "/api/animation/test/shot_001?rev=" + rev
-        self.assertEqual(self.client.get(url).json()["frames"], 60)
-        self.assertEqual(self.client.post("/api/run/test/video", json={"revision": rev, "confirm": True}).status_code, 409)
+        self.rev = saved.json()["revision"]
+        sid = shot["id"]
         with wave.open(str(self.path / "assets/voice/shot_001.wav"), "wb") as w:
             w.setparams((1, 2, 24000, 0, "NONE", ""))
             w.writeframes(bytes(48000))
-        self.assertEqual(self.client.get(url).json()["frames"], 22)
-        src = self.path / "test.mp4"
-        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=320x320:r=12",
-                        "-t", "2", "-c:v", "libx264", str(src)], check=True)
-        clip = src.read_bytes()
-        self.assertEqual(self.client.put(url, content=clip).status_code, 200)
-        self.assertEqual(self.client.put(url, content=clip).status_code, 409)
-        self.assertEqual(self.client.put(url + "&replace=true", content=b"bad").status_code, 422)
-        self.assertEqual(self.client.get("/api/media/test/assets/videos/shot_001.mp4").content, clip)
-        self.assertEqual(self.client.put(url + "&replace=true", content=clip).status_code, 200)
-        self.assertEqual(len(list((studio.HISTORY / "test/videos").glob("*.mp4"))), 1)
-        self.data["config"]["subtitles"].update(enabled=False, burn_in=False)
-        saved = self.client.put(self.url, json={"revision": rev, "data": self.data})
-        self.rev = saved.json()["revision"]
+        write_voice_timeline(
+            self.path / "build/voice_timeline.json",
+            {
+                sid: {
+                    "events": [],
+                    "duration_sec": 1,
+                    "voice_signature": voice_signature(shot),
+                }
+            },
+        )
+        self.task("visual-prepare", shot=sid)
+        self.assertEqual(
+            studio.read(self.path / "build/visual_tasks/shot_001.json")["frames"], 22
+        )
+        source = self.path / "animation/shots" / sid / "render.py"
+        source.parent.mkdir(parents=True)
+        source.write_text(
+            "import numpy as np\nfrom shot_renderer import run\nrun(lambda task,i,t: np.zeros((320,320,3), dtype=np.uint8))\n"
+        )
+        url = "/api/run/test/visual-render"
+        for params, status in [
+            ({"shot": sid}, 400),
+            ({"shot": "../x", "trusted": True}, 422),
+            ({"shot": "missing", "trusted": True}, 422),
+        ]:
+            self.assertEqual(
+                self.client.post(
+                    url, json={"revision": self.rev, **params}
+                ).status_code,
+                status,
+            )
+        self.task("visual-render", shot=sid, trusted=True)
+        self.task("preview", shot=sid)
+        self.task("backup", shot=sid)
+        info = self.client.get(self.url).json()
+        self.assertEqual(info["sources"], [sid])
+        self.assertEqual(info["tasks"], [sid])
+        self.assertTrue(info["shot_info"][sid]["voice_current"])
+        stamp = next(iter(info["shot_info"][sid]["backups"]))
+        self.assertEqual(
+            self.client.get(f"/api/history-preview/test/{sid}/{stamp}").status_code, 200
+        )
+        self.assertEqual(
+            self.client.get(f"/api/history-preview/test/{sid}/bad").status_code, 404
+        )
+        self.assertIn("build/previews/shot_001.mp4", info["files"])
+        self.assertEqual(
+            self.client.get("/api/media/test/build/previews/shot_001.mp4").status_code,
+            200,
+        )
         self.task("render")
-        self.data["story"]["visual_plan"]["video_backend"] = "wan"
-        self.assertTrue(studio.errors(self.data))
+
+    def test_invalid_beat(self):
+        self.data["story"]["shots"][0].update(
+            visual_mode="video",
+            camera_motion="none",
+            animation={
+                "action": "迈步",
+                "beats": [{"event_id": "missing", "action": "抬腿"}],
+            },
+        )
+        shot = self.data["story"]["shots"][0]
+        state = shot["continuity"].pop("frame_state")
+        shot["continuity"].update(start_state=state, end_state=state)
+        self.data["story"]["visual_plan"]["max_video_shots"] = 1
+        self.assertIn("无效台词", str(studio.errors(self.data)))
 
     def test_prepare(self):
         self.task("prepare")
         a = studio.read(self.path / "build/tts_manifest.json")["events"]
-        self.assertEqual(
-            [(x["emotion_weight"], x["speed"]) for x in a], [(0.6, 1), (0.75, 1.08)]
-        )
+        self.assertEqual([(x["emotion_weight"], x["speed"]) for x in a], [(0.6, 1)])
 
     @unittest.skipUnless(
         shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg"
     )
     def test_render(self):
-        from voice_timeline import assemble_shot_audio, write_voice_timeline
+        from voice_timeline import (
+            assemble_shot_audio,
+            write_voice_timeline,
+            voice_signature,
+        )
 
         self.task("prepare")
         cv2.imwrite(
@@ -200,9 +271,12 @@ class WorkbenchTest(unittest.TestCase):
             event_paths=paths,
             output_path=self.path / "assets/voice/shot_001.wav",
         )
+        timeline["voice_signature"] = voice_signature(self.data["story"]["shots"][0])
         write_voice_timeline(
             self.path / "build/voice_timeline.json", {"shot_001": timeline}
         )
+        self.task("preview")
+        self.task("subtitles")
         self.task("validate")
         self.task("render")
         self.assertIn("build/subtitles.srt", self.client.get(self.url).json()["files"])

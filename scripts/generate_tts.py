@@ -12,7 +12,7 @@ from typing import Any
 
 from common import ProjectError, get_project_files, require_tool
 from voice_events import flatten_voice_events, resolve_event_tts_controls, validate_tts_control_value
-from voice_timeline import assemble_shot_audio, read_voice_timeline, write_voice_timeline
+from voice_timeline import assemble_shot_audio, read_voice_timeline, write_voice_timeline, voice_signature
 from yovoice_serve_client import generate_with_serve
 from yovoice_utils import (
     build_common_data_args, commit_output, resolve_cli,
@@ -337,6 +337,7 @@ def main() -> int:
                 output_path=shot_wav, ffmpeg=ffmpeg, ffprobe=ffprobe,
                 silent_duration_sec=float(shot_by_id[shot_id].get("estimated_seconds", 3.0)),
             )
+            assembled["voice_signature"] = voice_signature(shot_by_id[shot_id])
             timeline_shots[shot_id] = assembled
             print(f"[ASSEMBLED] {shot_id}: {shot_wav}（{assembled['duration_sec']:.2f}s）")
 

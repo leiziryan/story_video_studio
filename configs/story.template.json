@@ -7,16 +7,9 @@
   "aspect_ratio": "16:21",
   "story_text": "小兔在林间发现一盏灯，决定把它送回家。",
   "visual_plan": {
-    "strategy": "hybrid_image_video",
+    "video_backend": "python",
     "image_resolution": "1024x1344",
-    "video_model": "wan2.6-i2v-flash",
-    "video_resolution": "720P",
-    "video_audio": false,
-    "default_video_duration_sec": 5,
-    "max_video_shots": 3,
-    "max_video_ratio": 0.3,
-    "selection_rationale": "以静态图和缓慢推镜表现发现灯笼的瞬间",
-    "video_backend": "spritekit"
+    "max_video_shots": 0
   },
   "style_guide": {
     "writing_style": "短句，温柔旁白",
@@ -64,13 +57,6 @@
       "type": "narrator",
       "name": "旁白",
       "voice_description": "温柔、清晰、富有故事感的成年讲述者"
-    },
-    {
-      "id": "voice_001",
-      "type": "character",
-      "character_id": "char_001",
-      "name": "小兔",
-      "voice_description": "清脆活泼的童声"
     }
   ],
   "scenes": [
@@ -134,23 +120,15 @@
           "id": "voice_001_001",
           "type": "narration",
           "speaker_id": "voice_narrator",
-          "text": "小兔在林间发现了一盏小灯。",
+          "text": "小兔在林间发现了一盏小灯，决定送它回家。",
           "emotion_text": "自然、平静，没有明显强烈情绪，客观讲述眼前发生的事情",
           "pause_after_sec": 0.2
-        },
-        {
-          "id": "voice_001_002",
-          "type": "dialogue",
-          "speaker_id": "voice_001",
-          "text": "我来送你回家吧！",
-          "emotion_text": "开心、兴奋，对一起出发充满期待，心情明亮愉快",
-          "emotion_weight": 0.75,
-          "speed": 1.08,
-          "pause_after_sec": 0
         }
       ],
       "estimated_seconds": 10,
-      "sfx_suggestion": ""
+      "sfx_notes": [
+        "灯笼轻轻响了一声"
+      ]
     }
   ]
 }

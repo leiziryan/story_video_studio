@@ -67,9 +67,7 @@ class StoryContinuitySchemaTests(unittest.TestCase):
         first = self.story["shots"][0]
         first["visual_mode"] = "video"
         first["camera_motion"] = "none"
-        first["video_prompt"] = "从首帧开始，角色向前走，最后停下。"
-        first["video_negative_prompt"] = "不要换脸、换衣服或瞬移。"
-        first["video_duration_sec"] = 5
+        first["animation"] = {"action": "小兔子停下"}
         first["continuity"].pop("frame_state")
         first["continuity"]["start_state"] = {
             "characters": [], "props": [], "environment": "首帧环境"
@@ -77,27 +75,12 @@ class StoryContinuitySchemaTests(unittest.TestCase):
         first["continuity"]["end_state"] = {
             "characters": [], "props": [], "environment": "尾帧环境"
         }
-        first["continuity"]["wan_start_frame_source"] = "shot_keyframe"
         validate_story_continuity(self.story, self.story["shots"])
 
-    def test_rejects_previous_video_frame_when_previous_shot_is_image(self):
-        second = self.story["shots"][1]
-        second["visual_mode"] = "video"
-        second["camera_motion"] = "none"
-        second["video_prompt"] = "继续动作"
-        second["video_negative_prompt"] = "不要瞬移"
-        second["video_duration_sec"] = 5
-        second["continuity"].pop("frame_state")
-        second["continuity"]["start_state"] = {
-            "characters": [], "props": [], "environment": "首帧环境"
-        }
-        second["continuity"]["end_state"] = {
-            "characters": [], "props": [], "environment": "尾帧环境"
-        }
-        second["continuity"]["relation"] = "continuous_action"
-        second["continuity"]["wan_start_frame_source"] = "previous_video_last_frame"
-        second["scene_id"] = "scene_001"
-        with self.assertRaises(ProjectError):
+    def test_rejects_missing_action(self):
+        self.test_accepts_video_start_and_end_states()
+        del self.story["shots"][0]["animation"]
+        with self.assertRaisesRegex(ProjectError, "animation.action"):
             validate_story_continuity(self.story, self.story["shots"])
 
 
