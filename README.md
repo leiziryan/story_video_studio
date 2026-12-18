@@ -14,9 +14,11 @@
 
 ### 2. 批量制作全部分镜
 
-在本地生成配音并试听满意后，再发出制作请求。
+在本地生成配音并试听满意后，再发出制作请求。制作时优先复用已有背景，新背景优先用 AI 生成无角色水彩绘本图片，保存在 `assets/backgrounds/`。同场景的静态镜和动画共用背景，Python 负责角色、动作和动态效果。
 
 > 按照 `moon_story` 的故事和实际配音时间线，制作全部静态图和动画分镜，生成并配置音效，为每个镜头输出带配音、音效和字幕的预览。保留可重跑的源码，先不要合成全片。
+
+批量制作或重做全部分镜时，Codex 会先在对话中展示各场景背景图和所有出镜角色的 Python 实绘样图，然后暂停。你可以提出修改，或回复“背景和角色都确认，继续制作”。确认后才会制作正式分镜、音效和单镜预览。单镜和局部返工沿用原流程。
 
 ### 3. 检查动画分镜（可选）
 
@@ -51,7 +53,7 @@ python scripts/generate_tts.py "$P" --all
 
 ```bash
 python scripts/visuals.py "$P" prepare --all
-# Codex 编写项目里的共享角色和每镜 render.py 后
+# Codex 展示背景和角色样图，等用户确认两类效果后再编写每镜 render.py
 python scripts/visuals.py "$P" render --all
 python scripts/visuals.py "$P" preview --all
 ```
