@@ -2,6 +2,38 @@
 
 可以使用[本地工作台](web/README.md)或下列 CLI 分阶段制作。两者共用 Python 脚本。首次启动运行 `bash web/start.sh --setup`，日常运行 `bash web/start.sh`。默认展示 projects/demo 的 17 镜故事，包含 1 个动画镜头和 16 个静态镜头。示例提供故事、配置和参考声音，未预制分镜源码或成片。
 
+## 如何与 Codex 交互
+
+在仓库根目录打开 Codex 对话，按当前阶段发送一条自然语言请求。工作台顶部的「如何与 Codex 交互」会自动填入当前项目名和选中分镜的 ID。展开后可编辑示例并一键复制，粘贴到 Codex 对话中发送。复制本身不会启动任务。直接使用下文示例时，请替换项目名和镜头 ID。
+
+### 1. 创作故事
+
+> 创作一个适合 5～8 岁儿童的水彩绘本故事，约 90 秒，安排 4 个动画分镜。
+
+这里的 4 个指动画镜头，故事还可以包含静态镜头。创作阶段只交付 `story.json`，配音和分镜制作由你另行启动。
+
+### 2. 批量制作全部分镜
+
+在本地生成配音并试听满意后，再发出制作请求。
+
+> 按照 `moon_story` 的故事和实际配音时间线，制作全部静态图和动画分镜，生成并配置音效，为每个镜头输出带配音、音效和字幕的预览。保留可重跑的源码，先不要合成全片。
+
+### 3. 检查动画分镜（可选）
+
+看过单镜预览后，如果需要 Codex 帮你分析动作，可以指定镜头内的时间范围。时间从该镜头开头算起。
+
+> 检查 `moon_story` 项目中 `shot_003` 的动作自然度，只分析第 2.5～4.5 秒小兔子拾取种子的动作。指出不自然的地方和对应时间，先不要修改。
+
+只有你明确要求时，Codex 才会抽样分析指定范围的画面。工作台生成本地拼图不会触发 AI 审看。
+
+### 4. 单分镜返工（按需）
+
+如果已经知道要怎么改，可以跳过检查，直接说明修改目标和需要保留的内容。
+
+> 只返工 `moon_story` 的 `shot_003`。让小兔子落地站稳，停一下再弯腰捧起种子。同步调整动作音效，保持角色造型、背景、配音和镜头总时长不变。先备份旧版，改完更新本镜预览。
+
+分镜满意后，由你手动合成并审看最终成片。
+
 ## 1. 从故事到分镜预览
 
 按 [故事提示词](prompts/story_generation_prompt.md) 生成 story.json。新目录可参考 configs/story.template.json，复制 configs/render_config.default.json 为项目的 render_config.json。根据 voice_cast 填写本地音色和服务配置。默认 1024×1344，24 fps。
@@ -15,7 +47,7 @@ python scripts/generate_tts.py "$P" --all
 
 试听 assets/voice。修改台词后重新 prepare_tts，再用 generate_tts.py "$P" --shot shot_003。首次使用新时间线格式时，重跑 generate_tts.py 以补齐签名，可复用有效的事件缓存。无需配音确认命令。
 
-接着直接对 Codex 说“制作 moon_story 的全部分镜和音效，生成单镜预览”。要返工时说“只改 moon_story 的 shot_003，落地先停一下再拿种子”。[视觉制作规范](prompts/visual_generation_prompt.md) 说明源码接口与保留旧版的方法。CLI 只执行已有的本地源码，无法独立创作角色。
+试听满意后，可按开头的[交互示例](#如何与-codex-交互)发起分镜制作。[视觉制作规范](prompts/visual_generation_prompt.md) 说明源码接口与保留旧版的方法。CLI 只执行已有的本地源码，无法独立创作角色。
 
 ```bash
 python scripts/visuals.py "$P" prepare --all
@@ -59,6 +91,47 @@ python -m pip install -r requirements.txt
 ### 模型准备
 
 - TTS：仅使用 `index-2.5-q8`。每个 speaker 在 `tts.voices` 中配置固定参考音频；LLM 在每条 `voice_events[]` 中输出 `emotion_text`。
+
+## 3. 生产目录
+
+每个故事独立放在 `projects/<项目名>/`。下例使用默认路径，文件和子目录随制作进度生成。
+
+```text
+projects/moon_story/
+├── story.json                      故事、角色、场景、分镜和语音事件
+├── render_config.json              画幅、配音、音效、字幕和合成配置
+├── animation/
+│   ├── shared/                     跨镜头复用的角色、动作和场景代码
+│   ├── shots/shot_003/
+│   │   ├── render.py               本镜 Python 渲染入口
+│   │   ├── rendered_timing.json    上次渲染使用的配音节奏和时长
+│   │   └── keyframes.json          动作关键点，供抽样检查使用
+│   ├── sfx/                        音效生成源码
+│   └── requirements.txt            项目专用依赖版本
+├── assets/
+│   ├── reference/                  参考音色
+│   ├── voice_events/               每条语音事件的原始 WAV
+│   ├── voice/                      每个分镜组装后的 WAV
+│   ├── backgrounds/                可复用背景
+│   ├── images/                     正式静态图，如 shot_002.png
+│   ├── videos/                     正式无声动画，如 shot_003.mp4
+│   └── sfx/                        混音使用的音效 WAV
+├── history/shot_003/<时间戳>/       单镜返工前的源码和素材快照
+└── build/
+    ├── tts_manifest.json           配音任务清单
+    ├── tts_event_state.json        配音缓存记录
+    ├── voice_timeline.json         实测语音起止时间和分镜时长
+    ├── visual_tasks/               每镜 JSON 任务
+    ├── previews/shot_003.mp4       带配音、音效和字幕的单镜预览
+    ├── review/shot_003/            按需生成的抽样拼图和清单
+    ├── shots/                      合成阶段的中间视频
+    ├── subtitles.srt               全片字幕
+    └── final.mp4                   最终成片
+```
+
+**日常看预览**打开 `build/previews/`，正式合成使用 `assets/` 中的独立素材。需要返工时先备份，再修改 `animation/shots/<分镜 ID>/` 下的源码。
+
+**保留与清理**请保留两个项目 JSON、`animation/`、`assets/` 和 `history/`。仓库根目录的 `.workbench/<项目名>/` 保存工作台的配置版本，恢复配置不会回滚媒体。预览、抽样拼图和合成中间片可以重新生成。不要整目录删除 `build/`，其中还存有配音时间线、缓存和成片。
 
 ## 4. 导出每条语音事件的 TTS 文本
 
@@ -389,3 +462,17 @@ python -m unittest discover -s tests -v
 
 模拟测试不等同于真实模型推理。真实音色稳定性、情绪表现和 CLI / serve 音质一致性，仍需在安装 IndexTTS 2.5 Q8 的 YoVoice 环境中试听验证。
 
+
+## 可选的分镜抽样
+
+在虚拟环境中用 `python -m pip install -r requirements.txt` 安装含 Pillow 的依赖。以下命令各自独立，仅读取正式动画分镜，生成本地拼图，不调用 AI。
+
+```bash
+python scripts/review_shots.py "$P" --all
+python scripts/review_shots.py "$P" --shot shot_003 --detail
+python scripts/review_shots.py "$P" --shot shot_003 --start 2.5 --end 4.5 --fps 10
+```
+
+常规模式按时长 ≤3、≤5、≤8、≤12、≤18、≤24 秒分别取 6、9、12、18、27、36 帧，更长时每秒约 1.5 帧。详查每秒 4 帧。局部加密使用镜内秒数 [start, end)，默认 10 fps，可选 8–12 fps。统一叠加范围内的动作节点与配音起止点，按实际帧号去重。缺少动作标记时仍可抽样，详见[动作关键点](prompts/visual_generation_prompt.md)。
+
+每镜最近一次清单位于 build/review/<id>/review_manifest.json，pages 列出时间正序拼图，samples 保留从零开始的帧号、时间和完整标签。每页最多九格。视频指纹、采样参数与节点相同则复用缓存。用户自行审看最终成片。

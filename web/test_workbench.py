@@ -185,7 +185,7 @@ class WorkbenchTest(unittest.TestCase):
         source = self.path / "animation/shots" / sid / "render.py"
         source.parent.mkdir(parents=True)
         source.write_text(
-            "import numpy as np\nfrom shot_renderer import run\nrun(lambda task,i,t: np.zeros((320,320,3), dtype=np.uint8))\n"
+            "import numpy as np\nfrom shot_renderer import run\nrun(lambda task,i,t: np.zeros((320,320,3), dtype=np.uint8), keyframes=lambda task: [dict(time=.4,action='捧灯')])\n"
         )
         url = "/api/run/test/visual-render"
         for params, status in [
@@ -201,6 +201,33 @@ class WorkbenchTest(unittest.TestCase):
             )
         self.task("visual-render", shot=sid, trusted=True)
         self.task("preview", shot=sid)
+        self.assertFalse((self.path / "build/review").exists())
+        self.task("review")
+        self.assertTrue(
+            any(
+                "捧灯" in x["labels"]
+                for x in studio.read(
+                    self.path / "build/review" / sid / "review_manifest.json"
+                )["samples"]
+            )
+        )
+        self.task("review", shot=sid, detail=True)
+        self.task("review", shot=sid, start=0.2, end=0.9, fps=10)
+        result = self.client.get(self.url).json()["shot_info"][sid]["review"]
+        self.assertEqual(result["mode"], "local")
+        self.assertEqual(
+            self.client.get("/api/media/test/" + result["pages"][0]).status_code, 200
+        )
+        for opts in [
+            {"start": 0.2, "end": 0.9},
+            {"shot": sid, "fps": 50, "start": 0, "end": 1},
+        ]:
+            self.assertEqual(
+                self.client.post(
+                    "/api/run/test/review", json={"revision": self.rev, **opts}
+                ).status_code,
+                422,
+            )
         self.task("backup", shot=sid)
         info = self.client.get(self.url).json()
         self.assertEqual(info["sources"], [sid])

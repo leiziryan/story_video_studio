@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 
-def run(draw, effects=None):
+def run(draw, effects=None, keyframes=None):
     """draw(task, frame_index, seconds) returns H x W x 3 uint8 RGB."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--task", type=Path, required=True)
@@ -63,6 +63,11 @@ def run(draw, effects=None):
                 p.stdin.write(frame(i).tobytes())
         if p.returncode:
             raise RuntimeError("FFmpeg 编码失败")
+    if keyframes is not None and task["shot"]["visual_mode"] == "video":
+        args.output.with_name("keyframes.json").write_text(
+            json.dumps({"keyframes": keyframes(task)}, ensure_ascii=False),
+            encoding="utf8",
+        )
     if effects is not None:
         args.output.with_name("effects.json").write_text(
             json.dumps({"sound_effects": effects(task)}, ensure_ascii=False),

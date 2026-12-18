@@ -24,6 +24,7 @@ HISTORY = ROOT / ".workbench"
 sys.path.insert(0, str(ROOT / "scripts"))
 from common import ProjectError
 from visual_tasks import check_story
+from review_shots import validate_options
 from voice_timeline import read_voice_timeline, voice_signature
 from validate import validate_story_continuity
 from generate_tts import resolve_event_tts_config
@@ -36,6 +37,7 @@ ACTIONS = {
     "visual-prepare": ["visuals", "prepare", "--all"],
     "visual-render": ["visuals", "render", "--all"],
     "preview": ["visuals", "preview", "--all"],
+    "review": ["review_shots", "--all"],
     "backup": ["visuals", "backup", "--all"],
     "subtitles": ["subtitle_builder"],
     "validate": ["validate"],
@@ -254,6 +256,32 @@ def inventory(path):
     )
 
 
+def review_summary(path, sid):
+    manifest = path / "build/review" / sid / "review_manifest.json"
+    video = path / "assets/videos" / f"{sid}.mp4"
+    if not manifest.is_file() or not manifest.resolve().is_relative_to(path.resolve()):
+        return None
+    try:
+        data = json.loads(manifest.read_text(encoding="utf8"))
+        if not video.is_file() or data["mtime_ns"] != str(video.stat().st_mtime_ns):
+            return None
+        for page in data["pages"]:
+            if not re.fullmatch(
+                r"build/review/" + re.escape(sid) + r"/[a-f0-9]{20}/contact_\d+\.jpg",
+                page,
+            ):
+                return None
+        return {
+            "mode": data["mode"],
+            "pages": data["pages"],
+            "count": len(data["samples"]),
+            "options": data["options"],
+            "duration": data["duration_sec"],
+        }
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+
+
 def shot_inventory(path, story):
     try:
         timeline = read_voice_timeline(path / "build/voice_timeline.json")
@@ -285,6 +313,9 @@ def shot_inventory(path, story):
             "voice_current": current,
             "seconds": entry.get("duration_sec") if current else None,
             "backups": previous,
+            "review": review_summary(path, sid)
+            if shot.get("visual_mode") == "video"
+            else None,
         }
     return info
 
@@ -408,6 +439,7 @@ async def execute(job, path, action):
         script, *args = ACTIONS[action]
         if job["shot"]:
             args[args.index("--all") :] = ["--shot", job["shot"]]
+        args.extend(job["extra"])
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-u",
@@ -452,6 +484,26 @@ async def start(name: str, action: str, payload: dict):
         or sid not in {s["id"] for s in data["story"]["shots"]}
     ):
         raise HTTPException(422, "任务或分镜 ID 无效")
+    extra = []
+    if action == "review":
+        if sid and not any(
+            s["id"] == sid and s.get("visual_mode") == "video"
+            for s in data["story"]["shots"]
+        ):
+            raise HTTPException(422, "仅支持动画分镜")
+        detail = payload.get("detail", False)
+        if not isinstance(detail, bool):
+            raise HTTPException(422, "detail 必须为布尔值")
+        options = {k: payload.get(k) for k in ("start", "end", "fps")}
+        try:
+            validate_options(sid, detail, **options)
+        except (ProjectError, OverflowError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if detail:
+            extra.append("--detail")
+        for k, v in options.items():
+            if v is not None:
+                extra.extend(["--" + k, str(v)])
     if action == "visual-render" and payload.get("trusted") is not True:
         raise HTTPException(400, "仅运行可信项目中的 Python 分镜源码")
     if any(p.is_symlink() for p in path.rglob("*")):
@@ -465,6 +517,7 @@ async def start(name: str, action: str, payload: dict):
     jobs[key] = {
         "name": name,
         "shot": sid,
+        "extra": extra,
         "log": [action + " " + (sid or "")],
         "code": None,
     }

@@ -26,11 +26,18 @@ def effects(task):
     return [dict(file="assets/sfx/landing_v1.wav",
                  offset_sec=landing_time(task), volume=0.23)]
 
-run(draw_frame, effects)
+def keyframes(task):
+    return [dict(time=landing_time(task), action="双脚落地")]
+
+run(draw_frame, effects, keyframes=keyframes)
 ```
 
 draw_frame(task, i, t) 返回高×宽×3 的 uint8 RGB 数组。image 仅绘制一帧，视频按 frames 流式编码无声 H.264。不要把字幕、配音、音效画入正式素材。自定义入口需遵循同样的输出规格。
 用程序合成或复用授权 PCM WAV，放在 assets/sfx，源码存入 animation/sfx。优先与叙事有关的声音，避免压住旁白。不能可靠制作的拟真音效说明缺项。自定义入口可在输出旁写 effects.json，结构为 {"sound_effects": [...]}。数组仅列本镜自动音效，空数组清除本镜自动音效，不提供则保持配置。手动条目不要设置 source=codex。
+
+## 动作关键点
+
+每个动画镜头在源码中导出可供抽样的关键姿态时间，例如蓄力、腾空、落地、抓握前后、情绪变化。与实际动作共用镜内秒数，不能猜测或均匀虚构事件。自定义入口在 --output 同目录写 keyframes.json，结构为 `{"keyframes":[{"time":0.9,"action":"落地"}]}`。时间在零到视频时长之间，名称简短具体。生产脚本保存至 animation/shots/<id>/keyframes.json。渲染只记录节点，不自动生成拼图或执行视觉分析。
 
 ## 交付
 
