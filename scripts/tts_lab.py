@@ -13,12 +13,14 @@ from yovoice_utils import resolve_cli, run_yovoice
 AUDIO = {".wav", ".mp3", ".aac", ".ogg", ".m4a", ".flac"}
 
 
-def lab_dir(project):
+def lab_dir(project, *, serve=False):
     root = project / "build" / "tts_lab"
-    if root.resolve() != project.resolve() / "build" / "tts_lab" or any(
-        p.is_symlink() for p in root.rglob("*")
-    ):
+    if root.parent.is_symlink() or root.is_symlink():
         raise ProjectError("调试目录不能使用符号链接")
+    if serve:
+        state = root / "build" / "yovoice_serve_state.json"
+        if any(p.is_symlink() for p in (state.parent, state, state.with_suffix(".json.tmp"))):
+            raise ProjectError("试听服务状态路径不能使用符号链接")
     return root
 
 
@@ -75,16 +77,18 @@ def validate_group(group):
 def samples(project):
     root = lab_dir(project)
     rows = []
-    for item in sorted(root.glob("*/sample.json"), reverse=True):
-        wav = item.with_name("sample.wav")
-        if item.parent.name.isdigit() and valid_wav(wav):
+    for folder in sorted(root.glob("*"), reverse=True):
+        if not folder.name.isdigit() or folder.is_symlink() or not folder.is_dir():
+            continue
+        item, wav = folder / "sample.json", folder / "sample.wav"
+        if not item.is_symlink() and not wav.is_symlink() and item.is_file() and valid_wav(wav):
             row = json.loads(item.read_text("utf8"))
             rows.append(dict(row, file=wav.relative_to(project).as_posix()))
     return rows
 
 
 def generate(project, trial, serve):
-    root = lab_dir(project)
+    root = lab_dir(project, serve=trial["backend"] == "serve")
     ffprobe = require_tool("ffprobe")
     trial = trial.copy()
     refs = trial.pop("references")

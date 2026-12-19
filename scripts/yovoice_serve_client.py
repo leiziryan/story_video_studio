@@ -166,7 +166,8 @@ class YoVoiceServeClient:
             raise ProjectError("YoVoice serve 下载结果不是有效 WAV（RIFF/WAVE 校验失败）")
         output_path.parent.mkdir(parents=True, exist_ok=True)
         temp = output_path.with_name(f".{output_path.stem}.download-{os.getpid()}.wav")
-        temp.write_bytes(body)
+        with temp.open("xb") as stream:
+            stream.write(body)
         os.replace(temp, output_path)
 
 

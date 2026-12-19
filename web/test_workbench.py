@@ -81,6 +81,38 @@ class WorkbenchTest(unittest.TestCase):
             self.client.put(self.url, json={"data": self.data}).status_code, 409
         )
 
+    def test_save_with_unrelated_symlink_and_unchanged_data(self):
+        folder = self.path / "build/narrator_ab2"
+        folder.mkdir()
+        link = folder / "ref.wav"
+        link.symlink_to("../../assets/reference/voice_narrator.wav")
+        body = {"data": self.data, "revision": self.rev}
+        with patch.object(studio, "write", wraps=studio.write) as writes:
+            result = self.client.put(self.url, json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(len(result.json()["versions"]), 1)
+        self.assertEqual([call.args[0] for call in writes.call_args_list[1:]],
+                         [self.path / file for file in studio.FILES.values()])
+
+    def test_save_rejects_linked_write_paths_before_backup(self):
+        body = {"data": self.data, "revision": self.rev}
+        for target in (self.path / "assets", self.path / "animation/shots",
+                       self.path / "story.json", studio.HISTORY):
+            with self.subTest(target=target):
+                original = target.with_suffix(".original")
+                if target.exists():
+                    target.rename(original)
+                target.symlink_to(original)
+                try:
+                    with patch.object(studio, "write") as writes:
+                        self.assertEqual(self.client.put(self.url, json=body).status_code, 400)
+                        writes.assert_not_called()
+                finally:
+                    target.unlink()
+                    if original.exists():
+                        original.rename(target)
+
     def test_safety(self):
         self.assertEqual(
             self.client.post(
@@ -148,6 +180,23 @@ class WorkbenchTest(unittest.TestCase):
     @unittest.skipUnless(
         shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg"
     )
+    def test_preview_rejects_linked_inputs_and_outputs(self):
+        sid = self.data["story"]["shots"][0]["id"]
+        for relative in ("build/previews", f"build/previews/{sid}.mp4",
+                         "build/voice_timeline.json", f"assets/images/{sid}.png"):
+            link = self.path / relative
+            link.parent.mkdir(exist_ok=True)
+            link.symlink_to(self.path.parent / "missing")
+            for selection in ({"shot": sid}, {}):
+                with self.subTest(relative=relative, selection=selection):
+                    result = self.client.post(
+                        "/api/run/test/preview",
+                        json={"revision": self.rev, **selection},
+                    )
+                    self.assertEqual(result.status_code, 400, result.text)
+                    self.assertIn(relative, result.json()["detail"])
+            link.unlink()
+
     def test_python_animation(self):
         from voice_timeline import voice_signature, write_voice_timeline
 
@@ -203,7 +252,11 @@ class WorkbenchTest(unittest.TestCase):
                 status,
             )
         self.task("visual-render", shot=sid, trusted=True)
+        ref = self.path / "build/narrator_ab2/ref.wav"
+        ref.parent.mkdir()
+        ref.symlink_to("../../assets/reference/voice_narrator.wav")
         self.task("preview", shot=sid)
+        self.assertTrue(ref.is_symlink())
         self.assertFalse((self.path / "build/review").exists())
         self.task("review")
         self.assertTrue(
@@ -392,6 +445,53 @@ test "$mode" = speaker && (test "$seed" = 73 || test "$seed" = 42) && cp "$ref" 
             self.assertTrue(s["file"].startswith("build/tts_lab/"))
             self.assertEqual(self.client.get("/api/media/test/" + s["file"]).content, server.wav_bytes)
         self.assertEqual(snapshot(), before)
+
+    def test_task_paths(self):
+        shot = self.data["story"]["shots"][0]
+        sid = shot["id"]
+        shot["visual_mode"] = "video"
+        eid = shot["voice_events"][0]["id"]
+        unrelated = self.path / "build/narrator_ab2/ref.wav"
+        unrelated.parent.mkdir()
+        unrelated.symlink_to("../../assets/reference/voice_narrator.wav")
+        targets = {
+            "prepare": "build/tts_manifest.csv",
+            "tts-plan": f"build/tts_text/{eid}.txt",
+            "tts": "build/voice_timeline.json.tmp",
+            "visual-prepare": f"build/visual_tasks/{sid}.json",
+            "visual-render": f"animation/shots/{sid}/render.py",
+            "preview": f"build/previews/{sid}.mp4",
+            "backup": f"animation/shots/{sid}/nested/file.py",
+            "review": f"build/review/{sid}",
+            "subtitles": self.data["config"]["subtitles"].get("output_srt", "build/subtitles.srt"),
+            "validate": f"assets/voice_events/{eid}.wav",
+            "render": self.data["config"].get("output", "build/final.mp4"),
+        }
+        self.assertEqual(set(targets), set(studio.ACTIONS) - {"tts-lab"})
+        for action, relative in targets.items():
+            with self.subTest(action=action):
+                chosen = sid if "--all" in studio.ACTIONS[action] else None
+                studio.check_task_paths(self.path, self.data, action, chosen)
+                target = self.path / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(self.path.parent / "outside")
+                try:
+                    with self.assertRaises(studio.HTTPException) as caught:
+                        studio.check_task_paths(self.path, self.data, action, chosen)
+                    self.assertEqual(caught.exception.status_code, 400)
+                    self.assertIn(relative, caught.exception.detail)
+                finally:
+                    target.unlink()
+
+    def test_lab_ignores_unrelated_links_and_protects_state(self):
+        lab = self.path / "build/tts_lab"
+        lab.mkdir()
+        (lab / "123").symlink_to(self.path.parent)
+        self.assertEqual(studio.tts_lab.samples(self.path), [])
+        self.assertEqual(studio.tts_lab.lab_dir(self.path, serve=True), lab)
+        (lab / "build").symlink_to(self.path.parent)
+        with self.assertRaises(studio.ProjectError):
+            studio.tts_lab.lab_dir(self.path, serve=True)
 
     def test_prepare(self):
         self.task("prepare")

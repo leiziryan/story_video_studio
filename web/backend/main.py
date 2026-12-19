@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROJECTS = ROOT / "projects"
 HISTORY = ROOT / ".workbench"
 sys.path.insert(0, str(ROOT / "scripts"))
-from common import ProjectError
+from common import ProjectError, find_image, find_voice
 from visual_tasks import check_story
 from review_shots import validate_options
 from voice_timeline import read_voice_timeline, voice_signature
@@ -103,7 +103,7 @@ def read(path):
 
 def project(name):
     path = PROJECTS / name
-    if not re.fullmatch(r"[\w-][\w .-]{0,99}", name) or path.is_symlink():
+    if not re.fullmatch(r"[\w-][\w .-]{0,99}", name) or PROJECTS.is_symlink() or path.is_symlink():
         raise HTTPException(400, "项目名只能含文字、数字、空格、点、下划线或连字符")
     if any((path / file).is_symlink() for file in FILES.values()):
         raise HTTPException(400, "不能通过符号链接修改项目")
@@ -386,19 +386,7 @@ async def save(name: str, payload: dict):
     problems = errors(data)
     if problems:
         raise HTTPException(422, "；".join(problems[:5]))
-    old = None
-    if path.exists():
-        if any(p.is_symlink() for p in path.rglob("*")):
-            raise HTTPException(400, "工作台不写入含符号链接的项目")
-        if not payload.get("revision"):
-            raise HTTPException(409, "同名项目已存在")
-        old = load(path)
-        if revision(old) != payload["revision"]:
-            raise HTTPException(409, "磁盘文件已变化，请刷新项目，避免覆盖")
-        backup = HISTORY / name
-        backup.mkdir(parents=True, exist_ok=True)
-        write(backup / f"{time.time_ns()}.json", old)
-    for folder in [
+    folders = [
         "assets/backgrounds",
         "assets/sfx",
         "animation/shots",
@@ -410,8 +398,27 @@ async def save(name: str, payload: dict):
         "assets/voice",
         "assets/voice_events",
         "build",
-    ]:
-        (path / folder).mkdir(parents=True, exist_ok=True)
+    ]
+    # project() already checks the project directory and both JSON files.
+    directories = [path / folder for folder in folders]
+    targets = {PROJECTS, *directories, *(directory.parent for directory in directories)}
+    if any(item.is_symlink() for item in targets):
+        raise HTTPException(400, "项目写入路径不能包含符号链接")
+    old = None
+    if path.exists():
+        if not payload.get("revision"):
+            raise HTTPException(409, "同名项目已存在")
+        old = load(path)
+        if revision(old) != payload["revision"]:
+            raise HTTPException(409, "磁盘文件已变化，请刷新项目，避免覆盖")
+        backup = HISTORY / name
+        snapshot = backup / f"{time.time_ns()}.json"
+        if any(item.is_symlink() for item in (HISTORY, backup, snapshot)):
+            raise HTTPException(400, "版本备份路径不能包含符号链接")
+        backup.mkdir(parents=True, exist_ok=True)
+        write(snapshot, old)
+    for directory in directories:
+        directory.mkdir(parents=True, exist_ok=True)
     try:
         for key, file in FILES.items():
             write(path / file, data[key])
@@ -506,6 +513,126 @@ async def execute(job, path, action):
         job["code"] = -1
 
 
+def check_task_paths(path, data, action, selected):
+    """Check only task inputs, outputs and directories traversed by the task."""
+    def check(relative, *, tree=False):
+        relative = Path(relative)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise HTTPException(400, "任务路径必须位于项目内")
+        current = path
+        for part in relative.parts:
+            current /= part
+            if current.is_symlink():
+                raise HTTPException(400, f"任务路径包含符号链接：{current.relative_to(path)}")
+        if tree:
+            for item in current.rglob("*"):
+                if item.is_symlink():
+                    raise HTTPException(400, f"任务目录包含符号链接：{item.relative_to(path)}")
+
+    story, config = data["story"], data["config"]
+    shots = [s for s in story["shots"] if not selected or s["id"] == selected]
+    if action == "prepare":
+        for name in ("tts_manifest.csv", "tts_manifest.json", "narration_all.txt"):
+            check(f"build/{name}")
+    if action in ("tts", "tts-plan"):
+        check("build/tts_event_state.json")
+        if config["tts"].get("backend") == "serve":
+            check("build/yovoice_serve_state.json")
+            if action == "tts":
+                check("build/yovoice_serve_state.json.tmp")
+        if action == "tts":
+            for name in ("tts_event_state", "voice_timeline"):
+                check(f"build/{name}.json.tmp")
+            for shot in shots:
+                check(f"assets/voice/{shot['id']}.wav")
+    if action in ("prepare", "tts", "tts-plan", "validate"):
+        for event in flatten_voice_events(story, {s["id"] for s in shots}):
+            eid = event["id"]
+            if action != "validate":
+                check(f"build/tts_text/{eid}.txt")
+            if action != "prepare":
+                check(f"assets/voice_events/{eid}.wav")
+                ref = config["tts"]["voices"][event["speaker_id"]].get("reference")
+                if ref:
+                    check(ref)
+            if action == "tts" and config["tts"].get("backend") != "serve":
+                check(f"build/logs/tts/{eid}.log")
+    if action in ("prepare", "tts-plan"):
+        return
+    if action != "backup":
+        check("build/voice_timeline.json")
+    if action == "tts":
+        return
+
+    if action in ("subtitles", "render"):
+        check(config.get("subtitles", {}).get("output_srt", "build/subtitles.srt"))
+    if action == "render":
+        check(config.get("output", "build/final.mp4"))
+        check("build/video_only.mp4")
+        check("build/audio_mix.m4a")
+    audio = config.get("audio", {})
+    if action in ("render", "validate") and audio.get("background_music"):
+        music = audio["background_music"]
+        check(music["file"] if isinstance(music, dict) else music)
+    if action in ("render", "validate", "preview"):
+        for effect in audio.get("sound_effects", []):
+            if not selected or effect["shot_id"] == selected:
+                check(effect["file"])
+
+    if action in ("backup", "visual-render"):
+        check("animation/shared", tree=True)
+        check("animation/sfx", tree=True)
+        check("animation/requirements.txt")
+    if action == "visual-render":
+        # Trusted Python shot scripts can choose their own background and SFX names.
+        check("assets/backgrounds", tree=True)
+        check("assets/sfx", tree=True)
+
+    for shot in shots:
+        sid = shot["id"]
+        video = shot["visual_mode"] == "video"
+        source = f"animation/shots/{sid}"
+        if action == "review":
+            if video:
+                check(f"assets/videos/{sid}.mp4")
+                check(f"{source}/rendered_timing.json")
+                check(f"{source}/keyframes.json")
+                check(f"build/review/{sid}", tree=True)
+            continue
+        if action in ("backup", "visual-render", "visual-prepare"):
+            check(f"build/visual_tasks/{sid}.json")
+        if action in ("backup", "visual-render"):
+            check(f"history/{sid}")
+            check(source, tree=True)
+            check(f"assets/images/{sid}.png")
+            check(f"assets/videos/{sid}.mp4")
+            check(f"assets/voice/{sid}.wav")
+            check(f"build/previews/{sid}.mp4")
+            if action == "backup":
+                continue
+        check("assets/voice")
+        voice = find_voice(path, sid)
+        if voice:
+            check(voice.relative_to(path))
+        if action in ("visual-prepare", "visual-render", "subtitles"):
+            continue
+        if action == "preview":
+            check(f"build/previews/{sid}.mp4")
+        if action == "render":
+            check(f"build/shots/{sid}_video.mp4")
+        if action in ("render", "validate"):
+            check("assets/images")
+            image = find_image(path, sid)
+            if image:
+                check(image.relative_to(path))
+            check(f"assets/videos/{sid}.mp4")
+        if video:
+            check(f"assets/videos/{sid}.mp4")
+            check(f"{source}/rendered_timing.json")
+        else:
+            check(f"assets/images/{sid}.png")
+
+
 @app.post("/api/run/{name}/{action}")
 async def start(name: str, action: str, payload: dict):
     global active
@@ -550,8 +677,8 @@ async def start(name: str, action: str, payload: dict):
     if action == "tts-lab":
         try:
             check_paths(data["config"])
-            tts_lab.lab_dir(path)
             trial = tts_lab.validate_trial(path, payload.get("trial"))
+            tts_lab.lab_dir(path, serve=trial["backend"] == "serve")
         except (ValueError, ProjectError) as exc:
             raise HTTPException(422, str(exc)) from exc
         # Never forward production voice IDs, output paths or arbitrary client options.
@@ -561,11 +688,10 @@ async def start(name: str, action: str, payload: dict):
             "reference_voice_name": "tts-lab",
         }}
     else:
-        if any(p.is_symlink() for p in path.rglob("*")):
-            raise HTTPException(400, "任务项目中不支持符号链接")
         problems = errors(data)
         if problems:
             raise HTTPException(422, "；".join(problems[:4]))
+        check_task_paths(path, data, action, sid)
     key = str(time.time_ns())
     if len(jobs) >= 10:
         jobs.pop(next(iter(jobs)))

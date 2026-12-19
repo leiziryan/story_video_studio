@@ -78,7 +78,7 @@ bash web/start.sh
 - schemas/story.schema.json 提供故事、语音事件字段约束。scripts/voice_events.py 从中读取语速与权重范围，CLI 缺省值来自 configs/render_config.default.json。
 - schemas/render_config.schema.json 定义渲染参数。后端将语音事件的数值范围合并到 tts.defaults，同一份合并结果供 Ajv 与 jsonschema 校验。schemas/ui.schema.json 定义标签、滑块和步长。新增普通字段时同时更新 Schema 和默认配置。旧项目不会自动填充新增字段，可在表单中点击设置。
 - configs/story.template.json 是可编辑的单镜绘本样例。复杂交互、跨镜头关系和模型调用仍由专用组件与 Python 代码处理。新增模型需要实现相应调用逻辑。
-- 仅在可信的本地项目上运行。服务绑定 127.0.0.1，单用户，无外网登录与权限系统。工作台限制脚本清单、标准输出目录、本机 YoVoice 地址，拒绝符号链接项目。特殊路径或自定义服务仍用原 CLI。
+- 仅在可信的本地项目上运行。服务绑定 127.0.0.1，单用户，无外网登录与权限系统。工作台限制脚本清单、标准输出目录、本机 YoVoice 地址，按任务检查输入、输出及其父目录，拒绝相关路径中的符号链接。备份和分镜渲染还会检查需复制或加载的素材与源码目录。特殊路径或自定义服务仍用原 CLI。
 
 ## 验证
 
