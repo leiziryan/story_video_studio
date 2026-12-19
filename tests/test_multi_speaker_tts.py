@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from common import ProjectError
-from generate_tts import build_command, resolve_event_tts_config
+from generate_tts import build_command, format_cli_command, resolve_event_tts_config
 
 
 class MultiSpeakerTtsConfigTests(unittest.TestCase):
@@ -41,6 +41,8 @@ class MultiSpeakerTtsConfigTests(unittest.TestCase):
             resolved, _serve = resolve_event_tts_config(tts, event)
             command = build_command("yovoice", project, text_file, project / "out.wav", resolved)
 
+            preview = format_cli_command(command, project)
+            self.assertIn(f'--emotion-text "{event["emotion_text"]}" --emotion-strength=0.8 --speed=1.12', preview)
             self.assertIn(str(reference.resolve()), command)
             self.assertEqual(command[command.index("--emotion-text") + 1], event["emotion_text"])
             self.assertEqual(command[command.index("--model") + 1], "index-2.5-q8")

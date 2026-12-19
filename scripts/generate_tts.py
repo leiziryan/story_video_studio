@@ -117,9 +117,17 @@ def build_command(
 
 def format_cli_command(command: list[str], project_dir: Path) -> str:
     prefix = str(project_dir) + "/"
-    parts = []
-    for i, arg in enumerate(command):
-        if i and command[i - 1] in {"--text-file", "--reference", "--output", "--data-dir"} and arg.startswith(prefix):
+    parts = [shlex.join(command[:2])]
+    for flag, arg in zip(command[2::2], command[3::2], strict=True):
+        if flag in {"--emotion-strength", "--speed"}:
+            parts.append(f"{flag}={shlex.quote(arg)}")
+            continue
+        parts.append(flag)
+        if flag == "--emotion-text":
+            for char in '\\"$`':
+                arg = arg.replace(char, "\\" + char)
+            parts.append('"' + arg + '"')
+        elif flag in {"--text-file", "--reference", "--output", "--data-dir"} and arg.startswith(prefix):
             parts.append('"$PROJECT_DIR"/' + shlex.quote(arg[len(prefix):]))
         else:
             parts.append(shlex.quote(arg))

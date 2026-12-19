@@ -245,8 +245,8 @@ yovoice generate \
   --text-file build/tts_text/voice_002_001.txt \
   --reference assets/reference/brother.wav \
   --emotion-text "紧张、害怕，意识到危险就在眼前，心里十分慌张。" \
-  --emotion-strength 0.78 \
-  --speed 1.12 \
+  --emotion-strength=0.78 \
+  --speed=1.12 \
   --output assets/voice_events/voice_002_001.wav
 ```
 
