@@ -273,6 +273,11 @@ python scripts/generate_tts.py projects/demo --all
 python scripts/generate_tts.py projects/demo --shot shot_003 --force
 ```
 
+在仓库根目录激活 `.venv` 后，两种后端都用 `--all --dry-run` 预览。预览会按需更新 `build/tts_text/` 下的台词文件，不提交合成请求，也不生成音频。
+
+- **CLI** 先复制并执行输出开头的 `PROJECT_DIR=projects/demo`（以实际项目为准），再在同一终端执行选中的 `yovoice generate ...`。请确保 `yovoice` 在 `PATH` 中。
+- **serve** 默认显示完整请求参数。每条待生成事件都有一行独立的 `python ... --serve-event ...` 命令，可直接复制执行，无需定义函数或变量。详见第 13.4 节。
+
 每条事件的缓存指纹包含文本、emotion_text、最终生效的 emotion_weight / speed、speaker、参考音频 SHA-256、模型与后端。改变台词、情绪描述、情绪强度、语速或参考音频会触发重新生成；参数未变化且 WAV 有效时默认跳过。只有某分镜内所有事件都可用时才会组装覆盖对应的分镜 WAV。
 
 ## 6. 事件级字幕时间轴
@@ -430,13 +435,45 @@ python scripts/check_yovoice_serve.py projects/demo
   "modelId": "index-2.5-q8",
   "voiceId": "该角色对应的 voiceId",
   "mode": "text",
-  "emotionText": "紧张、害怕，意识到危险就在眼前，心里十分慌张。"
+  "emotionText": "紧张、害怕，意识到危险就在眼前，心里十分慌张。",
+  "emotionStrength": 0.6,
+  "speed": 1.0
 }
 ```
 
 `mode` 和 `emotionText` 位于 Generation 顶层。不要把它们放入 `modelOptions.index_tts2`。本项目不发送其他模型专属指令、采样参数或高级选项；IndexTTS 其余控制沿用 YoVoice 默认值。
 
 ### 13.4 运行与恢复
+
+#### 预览请求与生成单条语音
+
+以下示例使用 `projects/demo`，项目的 `tts.backend` 设为 `serve`。在仓库根目录激活 `.venv` 后执行预览。
+
+```bash
+# 查看全部事件
+python scripts/generate_tts.py projects/demo --all --dry-run
+
+# 只查看一条语音事件
+python scripts/generate_tts.py projects/demo --serve-event voice_007_001 --dry-run
+```
+
+预览默认向标准错误输出请求 URL、参考音频路径、输出路径和第 13.3 节所示的完整 JSON，无需加 `--verbose`。URL 中的 `{request_id}` 是占位符。若本地没有配置或缓存的 `voiceId`，预览也会用占位符，实际生成时才上传参考音频。
+
+要生成某一条，只复制预览中对应的 `python` 命令。例如：
+
+```bash
+python scripts/generate_tts.py projects/demo --serve-event voice_007_001
+```
+
+这条命令按当前项目配置生成 `assets/voice_events/voice_007_001.wav`。已有有效缓存时默认跳过，追加 `--force` 可强制重做。实际提交时如需查看请求参数，可追加 `--verbose`。
+
+**单条生成不会更新分镜音轨和时间轴。** 确认单条音频后，运行以下命令复用事件缓存并重新组装该分镜。
+
+```bash
+python scripts/generate_tts.py projects/demo --shot shot_007
+```
+
+#### 分镜与批量生成
 
 ```bash
 # 单个分镜（生成该镜内全部 voice_events）

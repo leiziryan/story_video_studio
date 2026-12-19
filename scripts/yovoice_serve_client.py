@@ -9,6 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -326,19 +328,21 @@ def generate_with_serve(
     serve_cfg: dict[str, Any],
     force: bool = False,
     dry_run: bool = False,
+    verbose: bool = False,
 ) -> tuple[str, float]:
     """Generate one IndexTTS 2.5 event through a persistent YoVoice service."""
     total_started = time.time()
     base_url = str(serve_cfg.get("base_url", "http://127.0.0.1:8080")).rstrip("/")
     token_env = str(serve_cfg.get("token_env", "YOVOICE_API_TOKEN"))
     token = os.environ.get(token_env, "")
-    if dry_run:
+    if dry_run and not verbose:
         return f"serve {base_url} (token from {token_env})", 0.0
 
-    client = YoVoiceServeClient(
-        base_url, token,
-        request_timeout_sec=float(serve_cfg.get("request_timeout_sec", 30)),
-    )
+    if not dry_run:
+        client = YoVoiceServeClient(
+            base_url, token,
+            request_timeout_sec=float(serve_cfg.get("request_timeout_sec", 30)),
+        )
     event_id = str(shot["id"])
     text = text_path.read_text(encoding="utf-8-sig").strip()
     model = str(tts_cfg.get("model", "")).strip()
@@ -382,7 +386,7 @@ def generate_with_serve(
         if isinstance(cache, dict):
             voice_id = str(cache.get("voice_id", "")).strip()
 
-        if not voice_id:
+        if not voice_id and not dry_run:
             name = str(serve_cfg.get("reference_voice_name", "story-voice"))
             queue_wait = float(serve_cfg.get("queue_wait_timeout_sec", 1800))
             queue_start = time.time()
@@ -412,6 +416,23 @@ def generate_with_serve(
                 "name": name,
             }
             _save_state(state_path, state)
+
+    def show_request(request_id: str, body: dict[str, Any]) -> None:
+        details = (
+            f"[{event_id}] PUT {base_url}/v1/jobs/{request_id}\n"
+            f"reference={reference_path} output={final_wav}\n"
+            + json.dumps(body, ensure_ascii=False, indent=2)
+        )
+        # Keep a pasted preview harmless in interactive zsh, even without interactive_comments.
+        print(f": {shlex.quote(details)}" if dry_run else details, file=sys.stderr)
+
+
+    if dry_run:
+        preview = build_generation_payload(
+            text, model, voice_id or "<上传参考音频后获取>", emotion_text, emotion_weight, speed
+        )
+        show_request("{request_id}", preview)
+        return f"serve {base_url}", 0.0
 
     props = _request_body_properties(client.get_openapi())
     required_fields = {"text", "modelId", "voiceId", "mode", "emotionText", "emotionStrength", "speed"}
@@ -461,6 +482,11 @@ def generate_with_serve(
         _save_state(state_path, state)
         status, job = "", {}
 
+    if verbose:
+        if status in ("running", "completed"):
+            print(f"[{event_id}] 复用任务 {request_id} ({status})", file=sys.stderr)
+        else:
+            show_request(request_id, payload)
     if status not in ("running", "completed"):
         queue_wait = float(serve_cfg.get("queue_wait_timeout_sec", 1800))
         queue_start = time.time()

@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -114,6 +115,17 @@ def build_command(
     return command
 
 
+def format_cli_command(command: list[str], project_dir: Path) -> str:
+    prefix = str(project_dir) + "/"
+    parts = []
+    for i, arg in enumerate(command):
+        if i and command[i - 1] in {"--text-file", "--reference", "--output", "--data-dir"} and arg.startswith(prefix):
+            parts.append('"$PROJECT_DIR"/' + shlex.quote(arg[len(prefix):]))
+        else:
+            parts.append(shlex.quote(arg))
+    return " ".join(parts)
+
+
 def event_fingerprint(
     event: dict[str, Any],
     backend: str,
@@ -184,10 +196,12 @@ def main() -> int:
     parser.add_argument("project_dir", type=Path)
     selector = parser.add_mutually_exclusive_group(required=True)
     selector.add_argument("--shot", help="只处理一个分镜，例如 shot_001")
+    selector.add_argument("--serve-event", help="仅通过 serve 生成指定语音事件，不合成分镜")
     selector.add_argument("--all", action="store_true", help="处理全部分镜")
     parser.add_argument("--force", action="store_true", help="重新生成选中分镜的所有语音事件")
     parser.add_argument("--fail-fast", action="store_true", help="遇到错误立即停止")
     parser.add_argument("--dry-run", action="store_true", help="只打印生成计划")
+    parser.add_argument("--verbose", action="store_true", help="实际提交时打印 serve 请求详情（--dry-run 默认显示）")
     args = parser.parse_args()
 
     project_dir = args.project_dir.resolve()
@@ -197,13 +211,18 @@ def main() -> int:
         if not isinstance(shots, list) or not shots:
             raise ProjectError("story.json 中 shots 必须是非空数组")
         all_events = flatten_voice_events(story)
-        if args.shot:
+        if args.serve_event is not None:
+            selected_events = [event for event in all_events if str(event["id"]) == args.serve_event]
+            if len(selected_events) != 1:
+                raise ProjectError(f"无法唯一定位语音事件：{args.serve_event}")
+        elif args.shot:
             shot_ids = {str(shot["id"]) for shot in shots if str(shot.get("id")) == args.shot}
             if not shot_ids:
                 raise ProjectError(f"story.json 中不存在分镜：{args.shot}")
+            selected_events = [event for event in all_events if event["shot_id"] in shot_ids]
         else:
             shot_ids = {str(shot["id"]) for shot in shots}
-        selected_events = [event for event in all_events if event["shot_id"] in shot_ids]
+            selected_events = all_events
 
         tts_cfg = config.get("tts", {})
         if not isinstance(tts_cfg, dict):
@@ -213,6 +232,8 @@ def main() -> int:
         backend = str(tts_cfg.get("backend", "cli")).strip().lower()
         if backend not in {"cli", "serve"}:
             raise ProjectError("tts.backend 仅支持 cli 或 serve")
+        if args.serve_event is not None and backend != "serve":
+            raise ProjectError("--serve-event 需要配置 tts.backend 为 serve")
         cli = resolve_cli(str(tts_cfg.get("cli_path", "yovoice"))) if backend == "cli" else ""
         text_dir = resolve_project_path(project_dir, str(tts_cfg.get("text_dir", "build/tts_text")))
         event_dir = resolve_project_path(project_dir, str(tts_cfg.get("event_output_dir", "assets/voice_events")))
@@ -225,6 +246,9 @@ def main() -> int:
         event_paths: dict[str, Path] = {}
         event_state_path = project_dir / "build" / "tts_event_state.json"
         event_fingerprints = load_event_state(event_state_path)
+
+        if args.dry_run and backend == "cli":
+            print(f"PROJECT_DIR={shlex.quote(os.path.relpath(project_dir))}")
 
         for event in selected_events:
             event_id = str(event["id"])
@@ -247,10 +271,18 @@ def main() -> int:
                 event_cfg["emotion_text"] = str(event.get("emotion_text", "")).strip()
                 if not event_cfg["emotion_text"]:
                     event_cfg["emotion_text"] = "自然、平静，吐字清晰，语气亲切。"
+                if backend == "serve" and args.dry_run:
+                    sys.stdout.flush()
+                    generate_with_serve(
+                        project_dir=project_dir, shot={"id": event_id}, text_path=text_path,
+                        final_wav=final_wav, tts_cfg=event_cfg, serve_cfg=serve_cfg,
+                        dry_run=True, verbose=True,
+                    )
                 fingerprint = event_fingerprint(event, backend, event_cfg, serve_cfg, project_dir)
                 cached_fingerprint = event_fingerprints.get(event_id)
                 if valid_wav(final_wav) and not args.force and cached_fingerprint == fingerprint:
-                    print(f"[SKIP] {event_id} ({event['speaker_name']}): 文本和合成参数未变化")
+                    message = f"[SKIP] {event_id} ({event['speaker_name']}): 文本和合成参数未变化"
+                    print(f": {shlex.quote(message)}" if args.dry_run else message)
                     skipped += 1
                     continue
                 if final_wav.exists() and not valid_wav(final_wav) and not args.force:
@@ -261,15 +293,16 @@ def main() -> int:
                     continue
                 if args.dry_run:
                     if backend == "cli":
-                        command = build_command(cli, project_dir, text_path, final_wav, event_cfg)
-                        print("[DRY-RUN] " + " ".join(repr(part) for part in command))
+                        command = build_command("yovoice", project_dir, text_path, final_wav, event_cfg)
+                        print(format_cli_command(command, project_dir))
                     else:
-                        print(
-                            f"[DRY-RUN] serve event={event_id} speaker={event['speaker_id']} "
-                            f"model={event_cfg.get('model')} voice_id={serve_cfg.get('voice_id') or '(upload reference)'} "
-                            f"emotion_text={event_cfg.get('emotion_text')!r} "
-                            f"emotion_weight={event_cfg.get('emotion_weight')} speed={event_cfg.get('speed')}"
-                        )
+                        command = [
+                            "python", "scripts/generate_tts.py", os.path.relpath(project_dir),
+                            "--serve-event", event_id,
+                        ]
+                        if args.force:
+                            command.append("--force")
+                        print(shlex.join(command))
                     success += 1
                     continue
 
@@ -281,7 +314,7 @@ def main() -> int:
                         final_wav=final_wav,
                         tts_cfg=event_cfg,
                         serve_cfg=serve_cfg,
-                        force=args.force,
+                        force=args.force, verbose=args.verbose,
                     )
                 else:
                     temp_wav = temp_output_path(final_wav)
@@ -308,12 +341,16 @@ def main() -> int:
                     break
 
         if args.dry_run:
-            print(f"\nTTS 计划：{success} 条，跳过 {skipped}，失败 {failed}；后端={backend}")
+            message = f"TTS 计划：{success} 条，跳过 {skipped}，失败 {failed}；后端={backend}"
+            print(f"\n: {shlex.quote(message)}")
             return 1 if failed else 0
 
         if failed:
             print(f"\nTTS 事件生成失败：成功 {success}，跳过 {skipped}，失败 {failed}。未覆盖对应旧分镜 WAV。")
             return 1
+
+        if args.serve_event is not None:
+            return 0
 
         # Rebuild only selected shots after every event for that shot is available.
         timeline_path = project_dir / "build" / "voice_timeline.json"
