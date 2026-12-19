@@ -29,8 +29,10 @@ from voice_timeline import read_voice_timeline, voice_signature
 from validate import validate_story_continuity
 from generate_tts import resolve_event_tts_config
 from voice_events import flatten_voice_events
+import tts_lab
 
 ACTIONS = {
+    "tts-lab": ["tts_lab"],
     "prepare": ["prepare_tts"],
     "tts-plan": ["generate_tts", "--all", "--dry-run"],
     "tts": ["generate_tts", "--all"],
@@ -427,6 +429,15 @@ def media(name: str, file: str):
     return FileResponse(inside(path, file))
 
 
+@app.get("/api/tts-lab/{name}")
+def lab_history(name: str):
+    path = project(name)
+    try:
+        return {"references": tts_lab.references(path), "samples": tts_lab.samples(path)}
+    except ProjectError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 async def execute(job, path, action):
     proc = None
     try:
@@ -441,11 +452,16 @@ async def execute(job, path, action):
             str(path),
             *args,
             cwd=ROOT,
+            stdin=asyncio.subprocess.PIPE if action == "tts-lab" else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=True,
             limit=2**20,
         )
+        if action == "tts-lab":
+            proc.stdin.write(json.dumps(job["request"]).encode())
+            await proc.stdin.drain()
+            proc.stdin.close()
         async for line in proc.stdout:
             job["log"].append(line.decode(errors="replace").rstrip()[:3000])
         job["code"] = await proc.wait()
@@ -500,11 +516,26 @@ async def start(name: str, action: str, payload: dict):
                 extra.extend(["--" + k, str(v)])
     if action == "visual-render" and payload.get("trusted") is not True:
         raise HTTPException(400, "仅运行可信项目中的 Python 分镜源码")
-    if any(p.is_symlink() for p in path.rglob("*")):
-        raise HTTPException(400, "任务项目中不支持符号链接")
-    problems = errors(data)
-    if problems:
-        raise HTTPException(422, "；".join(problems[:4]))
+    request = None
+    if action == "tts-lab":
+        try:
+            check_paths(data["config"])
+            tts_lab.lab_dir(path)
+            trial = tts_lab.validate_trial(path, payload.get("trial"))
+        except (ValueError, ProjectError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        # Never forward production voice IDs, output paths or arbitrary client options.
+        serve = data["config"]["tts"].get("serve", {})
+        request = {"trial": trial, "serve": {
+            "base_url": serve.get("base_url", "http://127.0.0.1:8080"),
+            "reference_voice_name": "tts-lab",
+        }}
+    else:
+        if any(p.is_symlink() for p in path.rglob("*")):
+            raise HTTPException(400, "任务项目中不支持符号链接")
+        problems = errors(data)
+        if problems:
+            raise HTTPException(422, "；".join(problems[:4]))
     key = str(time.time_ns())
     if len(jobs) >= 10:
         jobs.pop(next(iter(jobs)))
@@ -512,6 +543,7 @@ async def start(name: str, action: str, payload: dict):
         "name": name,
         "shot": sid,
         "extra": extra,
+        "request": request,
         "log": [action + " " + (sid or "")],
         "code": None,
     }

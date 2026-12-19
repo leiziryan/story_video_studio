@@ -3,6 +3,7 @@ import { computed, ref, watch, onMounted } from "vue";
 import { ElMessage } from "element-plus";
 import Ajv from "ajv";
 import CodexExamples from "./CodexExamples.vue";
+import TtsLab from "./TtsLab.vue";
 import Fields from "./Fields.vue";
 import ReviewSheets from "./ReviewSheets.vue";
 
@@ -14,6 +15,7 @@ const tabs = [
   "渲染配置",
   "生产任务",
   "JSON 与版本",
+  "TTS 调试",
 ];
 const meta = ref<any>(),
   data = ref<any>(),
@@ -483,7 +485,7 @@ function listen(id: string) {
   };
 }
 async function run(action: string, sid?:string, options:Record<string,unknown>={}) {
-  if (locked.value) return;
+  if (action === "tts-lab" ? busy.value || !revision.value : locked.value) return;
   if (action === "visual-render" && !confirm(
     "将执行该项目的 Python 源码，请确认来源可信。" +
     (sid ? " 将备份并替换 " + sid + " 的正式素材。" : " 已有素材会跳过。")
@@ -575,7 +577,10 @@ window.onbeforeunload = (e) => {
         {{ t }}
       </button>
     </nav>
-    <CodexExamples v-if="shot" :project="name" :story="s" :shot="shot" />
+    <TtsLab v-if="tab === 7 && revision" :key="name" :project="name" :tts="c.tts" :events="events"
+      :api="api" :media="media" :busy="busy" :log="log" @generate="run('tts-lab', undefined, { trial: $event })" />
+    <section v-if="tab === 7 && !revision">请先创建并保存项目。</section>
+    <CodexExamples v-if="shot && tab !== 7" :project="name" :story="s" :shot="shot" />
     <details v-if="state.length" class="warn" open>
       <summary>{{ state.length }} 项待检查</summary>
       <div v-for="m in state.slice(0, 8)" :key="m">{{ m }}</div>

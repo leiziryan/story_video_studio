@@ -264,6 +264,117 @@ class WorkbenchTest(unittest.TestCase):
         self.data["story"]["visual_plan"]["max_video_shots"] = 1
         self.assertIn("无效台词", str(studio.errors(self.data)))
 
+    def test_lab_invalid_reference_and_controls(self):
+        ref = self.path / "assets/reference/a.wav"
+        ref.write_bytes(b"sample")
+        (ref.parent / "link.wav").symlink_to(ref)
+        params = dict(backend="serve", references=["assets/reference/a.wav"], text="测试",
+                      mode="speaker", seed=0)
+        for bad in ({"references": ["../a.wav"]}, {"references": ["assets/reference/link.wav"]},
+                    {"references": []}, {"seed": -2}, {"speed": 0.1}, {"mode": "text"},
+                    {"backend": "other"}, {"text": ""}):
+            res = self.client.post("/api/run/test/tts-lab",
+                                   json=dict(revision=self.rev, trial={**params, **bad}))
+            self.assertEqual(res.status_code, 422, bad)
+        for groups in ([], ["bad"], [{"mode": "speaker"}, {"seed": -2}]):
+            res = self.client.post("/api/run/test/tts-lab",
+                                   json=dict(revision=self.rev, trial=dict(params, groups=groups)))
+            self.assertEqual(res.status_code, 422)
+            if len(groups) == 2:
+                self.assertIn("第 2 组", res.json()["detail"])
+        self.assertFalse((self.path / "build/tts_lab").exists())
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "requires ffprobe")
+    def test_lab_isolation(self):
+        import os
+        import threading
+        from http.server import ThreadingHTTPServer
+        from tests.test_yovoice_serve_client import FakeYoVoiceHandler, make_wav
+
+        refs = ["assets/reference/甲.wav", "assets/reference/b.wav"]
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FakeYoVoiceHandler)
+        server.token, server.jobs, server.requests, server.voice_uploads = "x" * 64, {}, [], 0
+        server.wav_bytes = make_wav(self.path / refs[0])
+        make_wav(self.path / refs[1])
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        tts = self.data["config"]["tts"]
+        tts["serve"]["base_url"] = f"http://127.0.0.1:{server.server_port}"
+        tts["voices"]["voice_narrator"]["voice_id"] = "production"
+        studio.write(self.path / "render_config.json", self.data["config"])
+        self.rev = studio.revision(self.data)
+        for file in ("assets/voice/shot.wav", "assets/voice_events/e.wav",
+                     "build/yovoice_serve_state.json", "build/tts_event_state.json",
+                     "build/tts_text/e.txt", "build/voice_timeline.json"):
+            f = self.path / file
+            f.parent.mkdir(exist_ok=True, parents=True)
+            f.write_bytes(b"unchanged")
+        def snapshot():
+            return {p: p.read_bytes() for p in self.path.rglob("*")
+                    if p.is_file() and "tts_lab" not in p.parts}
+        before = snapshot()
+        trial = dict(backend="serve", references=refs, text="米粒来到池塘边。",
+                     mode="text", emotion_text="惊讶", emotion_weight=0.3, speed=0.95, seed=0)
+        with patch.dict(os.environ, {"YOVOICE_API_TOKEN": server.token}):
+            self.task("tts-lab", trial=trial)
+        self.assertEqual([r["voiceId"] for r in server.requests], ["voice-test-1", "voice-test-2"])
+        self.assertTrue(all(r["seed"] == 0 and r["text"] == trial["text"] for r in server.requests))
+        groups = [
+            dict(mode="text", emotion_text="惊讶", emotion_weight=0.3, speed=0.95, seed=2026),
+            dict(mode="speaker", emotion_text="", emotion_weight=0.5, speed=1, seed=73),
+            dict(mode="text", emotion_text="好奇", emotion_weight=0, speed=1.1, seed=42),
+        ]
+        batch = dict(backend="serve", references=refs[:1], text=trial["text"], groups=groups)
+        bad = self.client.post("/api/run/test/tts-lab",
+                               json=dict(revision=self.rev, trial=dict(batch, references=refs)))
+        self.assertEqual(bad.status_code, 422)
+        with patch.dict(os.environ, {"YOVOICE_API_TOKEN": server.token}):
+            self.task("tts-lab", trial=batch)
+        self.assertEqual(server.voice_uploads, 2)
+        self.assertEqual(len(server.requests), 5)
+        for group, body in zip(groups, server.requests[2:], strict=True):
+            self.assertEqual(body["voiceId"], "voice-test-1")
+            self.assertEqual(body["text"], trial["text"])
+            self.assertEqual(body["mode"], group["mode"])
+            self.assertEqual(body.get("emotionText", ""), group["emotion_text"])
+            self.assertEqual(body["emotionStrength"], group["emotion_weight"])
+            self.assertEqual(body["speed"], group["speed"])
+            self.assertEqual(body["seed"], group["seed"])
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Path(tmp) / "yovoice"
+            cli.write_text("""#!/bin/sh
+while [ "$#" -gt 0 ]; do
+ case "$1" in
+ --reference) ref="$2";;
+ --output) out="$2";;
+ --emotion-mode) mode="$2";;
+ --seed) seed="$2";;
+ --emotion-text) exit 1;;
+ esac
+ shift
+done
+test "$mode" = speaker && (test "$seed" = 73 || test "$seed" = 42) && cp "$ref" "$out"
+""")
+            cli.chmod(0o755)
+            with patch.dict(os.environ, {"PATH": tmp + os.pathsep + os.environ["PATH"]}):
+                self.task("tts-lab", trial={**trial, "references": refs[:1], "backend": "cli",
+                                             "mode": "speaker", "seed": 73})
+                self.task("tts-lab", trial=dict(batch, backend="cli",
+                    groups=[groups[1], dict(groups[1], seed=42)]))
+        result = self.client.get("/api/tts-lab/test").json()
+        self.assertEqual(set(result["references"]), set(refs))
+        self.assertEqual([s["seed"] for s in result["samples"]], [42, 73, 73, 42, 73, 2026, 0, 0])
+        rows = result["samples"]
+        self.assertEqual([r.get("group") for r in rows], [2, 1, None, 3, 2, 1, None, None])
+        self.assertEqual(rows[3]["batch"], rows[5]["batch"])
+        self.assertNotEqual(rows[0]["batch"], rows[3]["batch"])
+        for s in result["samples"]:
+            self.assertTrue(s["file"].startswith("build/tts_lab/"))
+            self.assertEqual(self.client.get("/api/media/test/" + s["file"]).content, server.wav_bytes)
+        self.assertEqual(snapshot(), before)
+
     def test_prepare(self):
         self.task("prepare")
         a = studio.read(self.path / "build/tts_manifest.json")["events"]
