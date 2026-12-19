@@ -387,10 +387,18 @@ CLI 和 serve 共用 `scripts/generate_tts.py`。只需将 `render_config.json` 
 
 ### 13.1 启动 YoVoice 服务
 
-先完全退出 YoVoice 桌面 App，确认没有其他进程占用同一数据目录。终端 A：
+先完全退出 YoVoice 桌面 App，确认没有其他进程占用同一数据目录。
+
+在终端 A 生成并显示 Token，复制输出的值，稍后在终端 B 使用。
 
 ```bash
 export YOVOICE_API_TOKEN="$(openssl rand -hex 32)"
+echo $YOVOICE_API_TOKEN
+```
+
+复制后，在同一个终端 A 启动服务。
+
+```bash
 yovoice serve \
   --data-dir "$HOME/.yovoice" \
   --listen 127.0.0.1:8080 \
