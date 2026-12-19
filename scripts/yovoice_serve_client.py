@@ -292,7 +292,7 @@ def _reference_sha256(path: Path) -> str:
 
 def build_generation_payload(
     text: str, model: str, voice_id: str, emotion_text: str,
-    emotion_weight: float = 0.6, speed: float = 1.0,
+    emotion_weight: float = 0.6, speed: float = 1.0, *, mode: str = "text", seed: int = -1,
 ) -> dict[str, Any]:
     """Build the minimal YoVoice Generation payload for IndexTTS 2.5."""
     if model != "index-2.5-q8":
@@ -301,7 +301,9 @@ def build_generation_payload(
         raise ProjectError("TTS 正文不能为空")
     if not voice_id.strip():
         raise ProjectError("IndexTTS serve 请求缺少 voiceId")
-    if not emotion_text.strip():
+    validate_tts_control_value(mode, "mode")
+    validate_tts_control_value(seed, "seed")
+    if mode == "text" and not emotion_text.strip():
         raise ProjectError("IndexTTS serve 请求缺少 emotionText")
     emotion_weight = validate_tts_control_value(
         emotion_weight, "emotion_weight", "emotionStrength"
@@ -311,8 +313,9 @@ def build_generation_payload(
         "text": text,
         "modelId": model,
         "voiceId": voice_id,
-        "mode": "text",
-        "emotionText": emotion_text,
+        "mode": mode,
+        **({"emotionText": emotion_text} if mode == "text" else {}),
+        **({"seed": seed} if seed != -1 else {}),
         "emotionStrength": emotion_weight,
         "speed": speed,
     }
@@ -353,7 +356,9 @@ def generate_with_serve(
         raise ProjectError("serve TTS 模型必须是 index-2.5-q8")
     if not text:
         raise ProjectError(f"旁白 TXT 为空：{text_path}")
-    if not emotion_text:
+    mode = validate_tts_control_value(tts_cfg.get("mode", "text"), "mode")
+    seed = validate_tts_control_value(tts_cfg.get("seed", -1), "seed")
+    if mode == "text" and not emotion_text:
         raise ProjectError(f"语音事件 {event_id} 缺少 emotion_text")
 
     reference_value = tts_cfg.get("reference")
@@ -429,13 +434,16 @@ def generate_with_serve(
 
     if dry_run:
         preview = build_generation_payload(
-            text, model, voice_id or "<上传参考音频后获取>", emotion_text, emotion_weight, speed
+            text, model, voice_id or "<上传参考音频后获取>", emotion_text, emotion_weight, speed, mode=mode, seed=seed
         )
         show_request("{request_id}", preview)
         return f"serve {base_url}", 0.0
 
     props = _request_body_properties(client.get_openapi())
-    required_fields = {"text", "modelId", "voiceId", "mode", "emotionText", "emotionStrength", "speed"}
+    payload = build_generation_payload(
+        text, model, voice_id, emotion_text, emotion_weight, speed, mode=mode, seed=seed
+    )
+    required_fields = set(payload)
     if props:
         missing_fields = sorted(required_fields - props)
         if missing_fields:
@@ -444,7 +452,6 @@ def generate_with_serve(
                 ", ".join(missing_fields)
             )
 
-    payload = build_generation_payload(text, model, voice_id, emotion_text, emotion_weight, speed)
     fingerprint = _fingerprint(payload)
     jobs = state.setdefault("jobs", {})
     previous = jobs.get(event_id, {}) if isinstance(jobs, dict) else {}

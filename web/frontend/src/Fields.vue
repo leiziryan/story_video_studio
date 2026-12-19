@@ -70,6 +70,7 @@ function parse(k: string, e: Event) {
             <b>{{ id }}</b
             ><Fields
               :obj="v"
+              :defaults="k === 'voices' ? { mode: 'text', seed: -1, emotion_weight: 0.6, speed: 1, ...obj.defaults } : undefined"
               :schema="schema.properties[k].additionalProperties"
               :ui="ui"
             />

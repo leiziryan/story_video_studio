@@ -863,14 +863,16 @@ window.onbeforeunload = (e) => {
               </select>
               <label>朗读文本</label><textarea v-model="e.text" /><label
                 >情绪及原因 · emotion_text</label
-              ><textarea v-model="e.emotion_text" /><label
+              ><textarea v-model="e.emotion_text" />
+              <small v-if="(e.mode ?? c.tts.voices[e.speaker_id]?.mode ?? c.tts.defaults?.mode) === 'speaker'">speaker 跟随参考音频，保留情绪描述但不发送。</small>
+              <label
                 >字幕简写（选填）</label
               ><input v-model="e.subtitle_text" />
               <Fields
                 :schema="controls"
                 :ui="ui"
                 :obj="e"
-                :defaults="c.tts.defaults"
+                :defaults="{ mode: 'text', seed: -1, emotion_weight: 0.6, speed: 1, ...c.tts.defaults, ...c.tts.voices[e.speaker_id] }"
               />
               <audio v-if="play(e.id)" :src="media(play(e.id))" controls />
             </div>
@@ -910,6 +912,7 @@ window.onbeforeunload = (e) => {
       <section :key="group">
         <h2>{{ ui[group]?.label || group }}</h2>
         <p>修改当前项目的 render_config.json。配置中的路径相对于项目根目录。</p>
+        <p v-if="group === 'tts'">单条配音优先于角色音色，未设置的字段继承项目默认值。只想改变一句时，在分镜中调整。种子设为 -1 自动选择。</p>
         <p v-if="group === 'video'">
           当前编码器 {{ c.video.encoder || 'libx264' }}。VideoToolbox 使用硬件码率，libx264 使用 CRF 和预设。
         </p>

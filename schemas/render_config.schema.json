@@ -257,6 +257,10 @@
           "additionalProperties": {
             "type": "object",
             "properties": {
+              "mode": {"type": "string", "enum": ["text", "speaker"], "default": "text"},
+              "seed": {"type": "integer", "minimum": -1, "default": -1},
+              "emotion_weight": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.6},
+              "speed": {"type": "number", "minimum": 0.5, "maximum": 2, "default": 1},
               "reference": {
                 "type": "string"
               },
@@ -315,7 +319,12 @@
         },
         "defaults": {
           "type": "object",
-          "properties": {}
+          "properties": {
+            "mode": {"type": "string", "enum": ["text", "speaker"], "default": "text"},
+            "seed": {"type": "integer", "minimum": -1, "default": -1},
+            "emotion_weight": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.6},
+            "speed": {"type": "number", "minimum": 0.5, "maximum": 2, "default": 1}
+          }
         }
       },
       "required": [

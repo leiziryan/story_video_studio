@@ -1,6 +1,6 @@
 """Validate story voice casts and ordered voice events.
 
-The story schema deliberately contains speaker identities and dialogue text only.
+Events can override individual speaker controls.
 Local TTS assets and model settings live in render_config.json.
 """
 from __future__ import annotations
@@ -31,8 +31,21 @@ def _control_ranges() -> dict[str, tuple[float, float, float]]:
 TTS_CONTROL_RANGES = _control_ranges()
 
 
-def validate_tts_control_value(value: Any, field: str, label: str | None = None) -> float:
-    """Validate and normalize one numeric IndexTTS control."""
+TTS_FALLBACKS = {
+    "mode": "text", "seed": -1,
+    **{key: bounds[2] for key, bounds in TTS_CONTROL_RANGES.items()},
+}
+
+
+def validate_tts_control_value(value: Any, field: str, label: str | None = None) -> float | int | str:
+    if field == "mode":
+        if value not in ("text", "speaker"):
+            raise ProjectError(f"{label or field} 必须是 text 或 speaker")
+        return value
+    if field == "seed":
+        if type(value) is not int or value < -1:
+            raise ProjectError(f"{label or field} 必须是 -1 或非负整数")
+        return value
     if field not in TTS_CONTROL_RANGES:
         raise ProjectError(f"未知的 TTS 事件控制参数：{field}")
     minimum, maximum, _default = TTS_CONTROL_RANGES[field]
@@ -47,24 +60,26 @@ def validate_tts_control_value(value: Any, field: str, label: str | None = None)
 
 def resolve_event_tts_controls(
     tts_cfg: dict[str, Any], event: dict[str, Any]
-) -> dict[str, float]:
-    """Resolve event-level controls first, then render_config defaults."""
-    defaults = tts_cfg.get("defaults", {})
-    if defaults is None:
-        defaults = {}
-    if not isinstance(defaults, dict):
-        raise ProjectError("render_config.json 的 tts.defaults 必须是对象")
-
-    controls: dict[str, float] = {}
-    for field, (_minimum, _maximum, fallback) in TTS_CONTROL_RANGES.items():
-        event_value = event.get(field)
-        if event_value is not None:
-            value = event_value
-            label = f"语音事件 {event.get('id', '(unknown)')}.{field}"
-        else:
-            value = defaults.get(field, fallback)
-            label = f"render_config.json 的 tts.defaults.{field}"
-        controls[field] = validate_tts_control_value(value, field, label)
+) -> dict[str, Any]:
+    """Resolve each control independently, preserving zero and automatic seeds."""
+    speaker = event.get("speaker_id")
+    voices = tts_cfg.get("voices", {})
+    if not isinstance(voices, dict):
+        raise ProjectError("tts.voices 必须是对象")
+    layers = [
+        ("tts.defaults", tts_cfg.get("defaults", {})),
+        (f"tts.voices.{speaker}", voices.get(speaker, {})),
+        (f"语音事件 {event.get('id', '(unknown)')}", event),
+    ]
+    controls = TTS_FALLBACKS.copy()
+    for label, layer in layers:
+        if layer is None and label == "tts.defaults":
+            continue
+        if not isinstance(layer, dict):
+            raise ProjectError(f"{label} 必须是对象")
+        for field in TTS_FALLBACKS:
+            if field in layer and not (layer is event and layer[field] is None):
+                controls[field] = validate_tts_control_value(layer[field], field, f"{label}.{field}")
     return controls
 
 
@@ -188,14 +203,14 @@ def flatten_voice_events(
                 field: validate_tts_control_value(
                     raw_event[field], field, f"语音事件 {event_id}.{field}"
                 )
-                for field in TTS_CONTROL_RANGES
+                for field in TTS_FALLBACKS
                 if raw_event.get(field) is not None
             }
 
             normalized_event = dict(raw_event)
             normalized_event.pop("emotion", None)
             normalized_event.pop("delivery", None)
-            for field in TTS_CONTROL_RANGES:
+            for field in TTS_FALLBACKS:
                 if field in control_values:
                     normalized_event[field] = control_values[field]
                 else:

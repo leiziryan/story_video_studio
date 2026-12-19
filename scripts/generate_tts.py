@@ -92,7 +92,9 @@ def build_command(
         raise ProjectError(f"TTS 参考音频不存在：{reference}")
 
     emotion_text = str(cfg.get("emotion_text", "")).strip()
-    if not emotion_text:
+    mode = validate_tts_control_value(cfg.get("mode", "text"), "mode")
+    seed = validate_tts_control_value(cfg.get("seed", -1), "seed")
+    if mode == "text" and not emotion_text:
         raise ProjectError("语音事件缺少 emotion_text")
 
     emotion_weight = validate_tts_control_value(
@@ -106,11 +108,14 @@ def build_command(
         "--model", model,
         "--text-file", str(text_path.resolve()),
         "--reference", str(reference),
-        "--emotion-text", emotion_text,
+        "--emotion-mode", mode,
+        *(["--emotion-text", emotion_text] if mode == "text" else []),
         "--emotion-strength", str(emotion_weight),
         "--speed", str(speed),
         "--output", str(temp_wav.resolve()),
     ]
+    if seed != -1:
+        command.extend(["--seed", str(seed)])
     command.extend(build_common_data_args(cfg.get("data_dir")))
     return command
 
@@ -165,6 +170,12 @@ def event_fingerprint(
         "reference_sha256": reference_digest,
         "serve_voice_id": serve_cfg.get("voice_id"),
     }
+    # Preserve existing fingerprints for legacy text events with automatic seeds.
+    if cfg.get("mode", "text") == "speaker":
+        payload.pop("emotion_text")
+        payload["mode"] = "speaker"
+    if cfg.get("seed", -1) != -1:
+        payload["seed"] = cfg["seed"]
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 

@@ -51,6 +51,8 @@ def main() -> int:
                 "speaker_name": str(event["speaker_name"]),
                 "text": str(event["text"]),
                 "emotion_text": str(event["emotion_text"]),
+                "mode": controls["mode"],
+                "seed": str(controls["seed"]),
                 "emotion_weight": str(controls["emotion_weight"]),
                 "speed": str(controls["speed"]),
                 "text_file": str(txt_path.relative_to(project_dir)),
@@ -66,7 +68,7 @@ def main() -> int:
             }})
             combined.append(f"[{event['shot_id']} / {event_id} / {event['speaker_name']}]\n{event['text']}")
 
-        fieldnames = ["shot_id", "shot_no", "event_id", "sequence_in_shot", "event_type", "speaker_id", "speaker_name", "text", "emotion_text", "emotion_weight", "speed", "text_file", "expected_event_wav", "expected_shot_wav", "pause_after_sec"]
+        fieldnames = ["shot_id", "shot_no", "event_id", "sequence_in_shot", "event_type", "speaker_id", "speaker_name", "text", "emotion_text", "mode", "emotion_weight", "speed", "seed", "text_file", "expected_event_wav", "expected_shot_wav", "pause_after_sec"]
         with manifest_path.open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=fieldnames)
             writer.writeheader()

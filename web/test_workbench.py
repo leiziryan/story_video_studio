@@ -106,6 +106,8 @@ class WorkbenchTest(unittest.TestCase):
     def test_controls(self):
         event = self.data["story"]["shots"][0]["voice_events"][0]
         for key, v in [
+            ("mode", "invalid"),
+            ("seed", -2),
             ("speed", 2.1),
             ("emotion_weight", -1),
             ("emotion_text", " "),
@@ -265,7 +267,7 @@ class WorkbenchTest(unittest.TestCase):
     def test_prepare(self):
         self.task("prepare")
         a = studio.read(self.path / "build/tts_manifest.json")["events"]
-        self.assertEqual([(x["emotion_weight"], x["speed"]) for x in a], [(0.6, 1)])
+        self.assertEqual([(x["mode"], x["emotion_weight"], x["speed"], x["seed"]) for x in a], [("text", 0.3, 0.95, 2026)])
 
     @unittest.skipUnless(
         shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,10 +10,60 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from common import ProjectError
-from generate_tts import build_command, format_cli_command, resolve_event_tts_config
+from generate_tts import event_fingerprint, build_command, format_cli_command, resolve_event_tts_config
 
 
 class MultiSpeakerTtsConfigTests(unittest.TestCase):
+    def test_speaker_controls_and_partial_event_overrides(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            (project / "ref.wav").touch()
+            voice = dict(reference="ref.wav", mode="speaker", seed=2026, speed=0.95, emotion_weight=0.3)
+            tts = dict(model="index-2.5-q8", voices={"a": voice, "b": {"reference": "ref.wav"}},
+                       defaults=dict(mode="text", seed=17, speed=1.1, emotion_weight=0.6))
+            event = dict(id="e", speaker_id="a", text="晚安", emotion_text="平静")
+            def resolved(**changes):
+                return resolve_event_tts_config(tts, {**event, **changes})[0]
+
+            def command(**changes):
+                return build_command("yovoice", project, project/"in.txt", project/"out.wav", resolved(**changes))
+
+            self.assertEqual(resolved(speaker_id="b")["seed"], 17)
+            self.assertEqual(resolved(speed=1.2)["emotion_weight"], 0.3)
+            self.assertEqual(resolved(emotion_weight=0)["speed"], 0.95)
+            args = command(seed=0)
+            self.assertEqual(args[args.index("--emotion-mode")+1], "speaker")
+            self.assertNotIn("--emotion-text", args)
+            self.assertEqual(args[args.index("--seed")+1], "0")
+            args = command(mode="text", seed=-1, speed=1.2, emotion_weight=0)
+            self.assertEqual(args[args.index("--emotion-mode") + 1], "text")
+            self.assertIn("--emotion-text", args)
+            self.assertNotIn("--seed", args)
+            self.assertEqual(args[args.index("--speed")+1], "1.2")
+            self.assertEqual(args[args.index("--emotion-strength")+1], "0.0")
+            def fingerprint(**changes):
+                return event_fingerprint(event, "cli", resolved(**changes), {}, project)
+
+            self.assertEqual(fingerprint(), fingerprint(emotion_text="高兴"))
+            self.assertNotEqual(fingerprint(), fingerprint(mode="text"))
+            self.assertNotEqual(fingerprint(), fingerprint(seed=0))
+            for changes in [dict(mode="bad"), dict(seed=True), dict(seed=-2), dict(seed=1.5)]:
+                with self.assertRaises(ProjectError):
+                    resolved(**changes)
+
+    def test_demo_narration_inherits_plan_a(self):
+        demo = ROOT / "projects/demo"
+        tts = json.loads((demo / "render_config.json").read_text())["tts"]
+        story = json.loads((demo / "story.json").read_text())
+        for shot in story["shots"]:
+            for event in shot["voice_events"]:
+                cfg, _ = resolve_event_tts_config(tts, event)
+                if event["type"] == "narration":
+                    self.assertEqual((cfg["mode"], cfg["emotion_weight"], cfg["speed"], cfg["seed"]),
+                                     ("text", 0.3, 0.95, 2026))
+                else:
+                    self.assertEqual((cfg["mode"], cfg["seed"]), ("text", -1))
+
     def test_cli_uses_fixed_speaker_reference_and_event_controls(self):
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp)
@@ -50,12 +101,12 @@ class MultiSpeakerTtsConfigTests(unittest.TestCase):
             self.assertEqual(command[command.index("--speed") + 1], "1.12")
             self.assertEqual(
                 {command[i] for i, value in enumerate(command) if value.startswith("--")},
-                {"--model", "--text-file", "--reference", "--emotion-text",
+                {"--model", "--text-file", "--reference", "--emotion-mode", "--emotion-text",
                  "--emotion-strength", "--speed", "--output"},
             )
             for forbidden in (
                 "--reference-text", "--voice-description", "--temperature",
-                "--top-p", "--top-k", "--emotion-mode",
+                "--top-p", "--top-k",
             ):
                 self.assertNotIn(forbidden, command)
 

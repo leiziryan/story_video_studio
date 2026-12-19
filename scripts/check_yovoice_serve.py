@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from common import ProjectError, get_project_files
+from voice_events import flatten_voice_events, resolve_event_tts_controls
 from yovoice_serve_client import YoVoiceServeClient, _request_body_properties
 
 
@@ -28,7 +29,7 @@ def main() -> int:
     parser.add_argument("project_dir", type=Path)
     args = parser.parse_args()
     try:
-        _, config = get_project_files(args.project_dir.resolve())
+        story, config = get_project_files(args.project_dir.resolve())
         tts = config.get("tts", {})
         serve = tts.get("serve", {}) if isinstance(tts, dict) else {}
         if not isinstance(serve, dict):
@@ -58,14 +59,20 @@ def main() -> int:
         if openapi:
             print("PUT /v1/jobs/{requestId} properties:")
             print(", ".join(props) if props else "(could not infer; check /docs/openapi.json)")
-            required_fields = {"text", "modelId", "voiceId", "mode", "emotionText", "emotionStrength", "speed"}
+            required_fields = {"text", "modelId", "voiceId", "mode", "emotionStrength", "speed"}
+            for event in flatten_voice_events(story):
+                controls = resolve_event_tts_controls(tts, event)
+                if controls["mode"] == "text":
+                    required_fields.add("emotionText")
+                if controls["seed"] != -1:
+                    required_fields.add("seed")
             missing_fields = sorted(required_fields - set(props))
             if props and missing_fields:
                 raise ProjectError(
                     "当前 YoVoice Generation Schema 不支持 IndexTTS 2.5 所需字段：" +
                     ", ".join(missing_fields)
                 )
-            print("IndexTTS 2.5 emotion-text, weight and speed fields: " + ("ready" if props and not missing_fields else "not confirmed"))
+            print("IndexTTS 2.5 project controls: " + ("ready" if props and not missing_fields else "not confirmed"))
             print("Transcribe endpoint in OpenAPI: " + ("yes" if any("transcrib" in p.lower() for p in paths) else "no"))
         else:
             print("OpenAPI discovery unavailable; open this URL manually:")

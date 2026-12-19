@@ -153,7 +153,7 @@ projects/demo/
 └── build/tts_manifest.json
 ```
 
-Manifest 会记录 shot_id、event_id、speaker_id、语音类型、文本、`emotion_text`、最终生效的 `emotion_weight` / `speed`、停顿和预期文件路径。每个分镜必须提供 `voice_events`，静默镜头使用空数组。
+Manifest 会记录 shot_id、event_id、speaker_id、语音类型、文本、`emotion_text`、最终生效的 `mode`、`emotion_weight`、`speed` 和 `seed`、停顿和预期文件路径。每个分镜必须提供 `voice_events`，静默镜头使用空数组。
 
 ## 5. 多角色 IndexTTS 2.5（CLI / serve 双后端）
 
@@ -172,7 +172,7 @@ python scripts/generate_tts.py projects/demo --all
 
 ```json
 "tts": {
-  "backend": "cli",
+  "backend": "serve",
   "cli_path": "yovoice",
   "model": "index-2.5-q8",
   "defaults": {
@@ -181,7 +181,11 @@ python scripts/generate_tts.py projects/demo --all
   },
   "voices": {
     "voice_narrator": {
-      "reference": "assets/reference/narrator.wav"
+      "reference": "assets/reference/voice_narrator.wav",
+      "mode": "text",
+      "emotion_weight": 0.3,
+      "speed": 0.95,
+      "seed": 2026
     },
     "voice_brother": {
       "reference": "assets/reference/brother.wav"
@@ -210,9 +214,31 @@ python scripts/generate_tts.py projects/demo --all
 
 CLI 与 serve 可以共用同一套 `voices`。CLI 必须为每个 speaker 提供本地 `reference` 文件；serve 可以上传该文件并缓存返回的 voiceId，也允许在对应 speaker 配置中提供已登记的 `voice_id`（或 `serve.voice_id`）。
 
+#### 先选参考音频，再调参数
+
+**同一角色的每句台词都受参考音频影响，即使使用 `mode: "text"` 也一样。** 如果多句旁白听起来都偏尖、平淡或急促，优先对比参考录音。只有个别句子不自然时，再按 [第 5.3 节](#53-如何调出自然的旁白与对白) 调整事件参数。
+
+| 听什么 | 参考音频可能带来的影响 | 选型时怎么判断 |
+|---|---|---|
+| 音色和音区 | 说话人的音色、整体音高往往会保留 | 先听平静叙述，确认声音符合角色年龄感和故事氛围 |
+| 音域和轻重 | 音调起伏、重音与轻读的反差可能延续 | 听关键词能否自然突出，句尾能否轻柔收住。音域更宽不一定更自然 |
+| 语速和停顿 | 即使 `speed` 相同，换参考也可能改变整句时长和节奏 | 听长句能否自然分组，转折前是否留有余地。新文本的停顿位置和逐字语调仍会变化 |
+| 情绪倾向 | 原声的兴奋、紧张或低落可能影响其他台词 | 用平静句和转折句各试一次，确认两种情境都合适 |
+
+`text` 模式用 `emotion_text` 引导情绪，`speaker` 模式跟随参考音频的演绎并忽略文字情绪。`emotion_weight: 0.3` 不能解读成“参考情绪占 70%”。提高强度可能把整句音调抬高，未必能补出原声缺少的轻重变化。
+
+**本项目的实测例子。** 对“米粒来到屋旁的池塘边。话还没出口，月亮就碎了！”固定同一惊讶描述、`text` 模式、强度 0.3、语速 1.0、种子 2026，仅更换录音。使用 `videocomp_narrator.aac` 时生成结果为 5.86 秒、音高中位数 309 Hz，使用 `voice_narrator.wav` 时为 4.47 秒、210 Hz。这说明参考选择会影响节奏和音区。两段录音来自不同样本，不能据此判断文件格式优劣，也不能凭音高判定真人感。
+
+**如何试听选型**
+
+1. 先挑两三段符合人设的自然讲述。优先单人、清晰、无配乐和明显混响的录音。儿童绘本旁白可选整体温和、句中有轻重变化和自然转折的片段。
+2. 固定模型、正文、情绪描述、模式、强度、语速和种子，每轮只换参考。使用 serve 且配置了 `voice_id` 时，确认它指向候选音色，或移除该角色的已登记 ID 后再用本地 `reference`。仅换路径可能仍使用原音色。
+3. 在相近播放响度下，先听音色是否合适，再听重音、停连和收尾。用同一组候选分别试平静句和转折句，优先选择两句都自然的录音。测试时另存样本，避免覆盖满意的配音。
+4. 选定后再调 `emotion_text` 和 `emotion_weight`，换 `seed` 比较重音及收尾，最后用 `speed` 微调整体节奏。保持同一角色的参考稳定，避免前后镜头听起来像换了说话人。
+
 ### 5.2 单一事件情绪字段
 
-新故事的每条 `voice_events[]` 必须包含 `emotion_text`，并可按需增加 `emotion_weight` / `speed`：
+新故事的每条 `voice_events[]` 必须包含 `emotion_text`，可单独覆盖 `mode`、`emotion_weight`、`speed`、`seed` 中的任意字段：
 
 ```json
 {
@@ -227,23 +253,59 @@ CLI 与 serve 可以共用同一套 `voices`。CLI 必须为每个 speaker 提�
 }
 ```
 
-`emotion_text` 是供 IndexTTS 2.5 文本情绪分析模块使用的自然语言情绪描述，最多 500 字符，应表达主导情绪及情境原因，而不是罗列语速、音量等操作指令。平静台词也要给出简短明确的描述。`emotion_weight`（0.0-1.0）和 `speed`（0.5-2.0）是可选的事件级数值控制字段；省略时分别使用 `tts.defaults` 中的 0.6 和 1.0。LLM 不需要输出情绪向量、情绪参考音频、emotion mode 或独立 delivery 字段。
+`emotion_text` 最多 500 字。用一句话写主导情绪和原因，例如“原本满心好奇，忽然发现月亮碎了，惊讶又有点不敢相信。”旧故事中的 `emotion` 和 `delivery` 会自动合并。新故事通常只填情绪描述，让控制参数继承角色设置。
 
-旧故事中的 `emotion` + `delivery` 会在 `voice_events.py` 归一化为 `emotion_text`。新提示词要求生成 `emotion_text`，并仅在需要偏离默认值时输出 `emotion_weight` / `speed`。
+### 5.3 如何调出自然的旁白与对白
 
-### 5.3 模型参数策略
+**先选影响范围。** 同一角色多数台词都太快，就改 `render_config.json` 的 `tts.voices.<speaker_id>.speed`。只有一句太快，就在 `story.json` 对应的 `shots[].voice_events[]` 中写 `speed`。修改 `tts.defaults` 会影响所有没有单独设置该字段的角色和事件。
 
-项目固定使用 `index-2.5-q8`。生成时传递模型 ID、当前事件文本文件、当前 speaker 的固定参考音频、当前事件的 `emotion_text`、最终生效的 `emotion_weight` / `speed` 和输出 WAV 路径。
+每个字段独立取值，优先级为 **单条事件 > 角色 > 项目默认 > 内置值**。删除单条字段即可恢复继承。旧项目未设置时沿用 `text`、`0.6`、`1.0`、自动种子。模板与 demo 的旁白采用 `text / 0.30 / 0.95 / 2026`，角色对白仍可按原配置演绎。
 
-`emotion_weight` 通过 YoVoice CLI 的 `--emotion-strength` 或 Serve 的 `emotionStrength` 传递；`speed` 通过 `--speed` 或 Serve 的 `speed` 传递。其余 temperature、top-p、top-k、repetition penalty、max tokens、beam search、seed 和 IndexTTS 分段高级选项仍沿用 YoVoice / IndexTTS 默认值。CLI 通过 `--emotion-text` 自动进入 text 情绪模式，不需要额外传 `--emotion-mode text`。
+例如，下面这句只改语速和种子，仍继承旁白的 `text` 和 `0.30`。请保留原事件的 ID、正文、字幕和停顿等其他字段。
 
-CLI 实际调用形式：
+```json
+{
+  "id": "voice_001_001",
+  "type": "narration",
+  "speaker_id": "voice_narrator",
+  "text": "每晚，小兔米粒都要跟月亮说两次晚安。",
+  "emotion_text": "温柔而安心，这是米粒熟悉的睡前约定。",
+  "speed": 0.9,
+  "seed": 73,
+  "pause_after_sec": 0.5
+}
+```
+
+**试听时一次只改一个变量。** 先固定文本、参考音频和种子。选择有停顿和转折的一句，听句中是否过急、关键词是否突出、句尾是否自然收住。下面的数值是试听起点。
+
+| 听到的问题 | 先试什么 | 如何判断 |
+|---|---|---|
+| 情绪方向不对 | 选 `mode: "text"`，把 `emotion_text` 改成“惊讶，水里的月亮突然碎了” | 先听情绪方向，再调强度。语速、音量指令不要写进描述 |
+| 整句拔高、过于激动 | `emotion_weight` 从 0.6 降至 0.3，再按 0.05 微调，范围 0–1 | 听开头是否恢复平静，转折处是否还有变化 |
+| 表达太平 | 保持 `text`，明确情境后试 0.35、0.40 | 如果整句都变尖，退回上一档。强度不等于音量 |
+| 每句都说得太快或慢 | `speed` 范围 0.5–2，1 为原速。太快试 0.95、0.90，太慢往上加 0.05 | 句间留白不足只改 `pause_after_sec`，不要整体降速 |
+| 同一句重音或收尾别扭 | 保持其余参数，分别试 `seed` 为 2026、73、42 | 选满意的那次，把整数留在事件里。数字大小与情绪强弱无关 |
+| 希望跟随参考音频的演绎 | 临时把一句改成 `mode: "speaker"` | 保留 `emotion_text`，两端都会忽略它。切回 `text` 后描述重新生效 |
+
+`seed` 可填非负整数（含 0）。显式写 `-1` 会覆盖角色固定种子，让 YoVoice 自动选择。删除字段则恢复继承。相同有效参数会复用缓存，想再抽一次自动种子需强制重做。想稳定复现时应记录固定种子，并保持模型、版本、参考音频和文本一致。
+
+**先预检，再决定是否生成。** 在仓库根目录运行以下命令，只更新文本和清单、预览请求，不生成配音。
+
+```bash
+.venv/bin/python scripts/prepare_tts.py projects/demo
+.venv/bin/python scripts/generate_tts.py projects/demo --shot shot_001 --dry-run
+```
+
+检查 `build/tts_manifest.json` 或 CSV 中目标事件的四个最终值。如果改角色没有生效，先检查该条是否已有覆盖。需要试听时再手动生成，普通调参无需 `--force`。`serve` 可用 `--serve-event` 仅生成一条事件，之后需要运行对应分镜配音命令更新分镜音轨和时间线。CLI 使用 `--shot`，缓存有效的其他事件会跳过。
+
+CLI 用 `--emotion-mode` 指定模式，在 `text` 模式传 `--emotion-text`，在 `speaker` 模式传 `--emotion-mode speaker`。强度和语速分别对应 `--emotion-strength`、`--speed`，固定种子传 `--seed`。下例为角色对白的 CLI 请求。
 
 ```bash
 yovoice generate \
   --model index-2.5-q8 \
   --text-file build/tts_text/voice_002_001.txt \
   --reference assets/reference/brother.wav \
+  --emotion-mode text \
   --emotion-text "紧张、害怕，意识到危险就在眼前，心里十分慌张。" \
   --emotion-strength=0.78 \
   --speed=1.12 \
@@ -253,8 +315,8 @@ yovoice generate \
 ### 5.4 CLI / serve 后端差异
 
 - CLI：每条事件调用 `yovoice generate`，用 `--reference` 指定角色音色。
-- serve：每个 speaker 的参考音频先上传到 `POST /v1/voices` 并缓存返回的 voiceId；每条事件提交 `text`、`modelId`、`voiceId`、`mode: "text"`、`emotionText`、`emotionStrength` 和 `speed`。
-- serve 的 `mode`、情绪描述和两个数值控制均为 Generation 请求顶层字段，不属于 `modelOptions`。
+- serve：每个 speaker 的参考音频先上传到 `POST /v1/voices` 并缓存返回的 voiceId；每条事件提交 `text`、`modelId`、`voiceId`、`mode`、`emotionStrength` 和 `speed`。仅 `text` 模式发送 `emotionText`，固定种子时发送 `seed`。
+- serve 的 `mode`、情绪描述和数值控制均为 Generation 请求顶层字段，不属于 `modelOptions`。
 - 两种方式都省略其他合成参数，沿用 YoVoice 默认值；服务端与 CLI 使用相同的 IndexTTS 2.5 模型和情绪文本。
 - serve 仍然串行提交任务；音色上传缓存、requestId 恢复、轮询、下载与 WAV 校验继续保留。
 
@@ -278,7 +340,7 @@ python scripts/generate_tts.py projects/demo --shot shot_003 --force
 - **CLI** 先复制并执行输出开头的 `PROJECT_DIR=projects/demo`（以实际项目为准），再在同一终端执行选中的 `yovoice generate ...`。请确保 `yovoice` 在 `PATH` 中。
 - **serve** 默认显示完整请求参数。每条待生成事件都有一行独立的 `python ... --serve-event ...` 命令，可直接复制执行，无需定义函数或变量。详见第 13.4 节。
 
-每条事件的缓存指纹包含文本、emotion_text、最终生效的 emotion_weight / speed、speaker、参考音频 SHA-256、模型与后端。改变台词、情绪描述、情绪强度、语速或参考音频会触发重新生成；参数未变化且 WAV 有效时默认跳过。只有某分镜内所有事件都可用时才会组装覆盖对应的分镜 WAV。
+每条事件的缓存指纹包含文本、text 模式下的 emotion_text、最终生效的 mode / emotion_weight / speed / seed、speaker、参考音频 SHA-256、模型与后端。下次运行时，有效参数或后端变化会触发重新生成。仅修改 speaker 模式下的情绪描述不会使缓存失效。参数未变化且 WAV 有效时默认跳过。只有某分镜内所有事件都可用时才会组装覆盖对应的分镜 WAV。
 
 ## 6. 事件级字幕时间轴
 
@@ -330,7 +392,7 @@ serve 后端通过一个常驻 HTTP 服务复用已初始化的推理引擎；�
 - 确认要重做时才加 `--force`。
 - 需要连续生成较多分镜、希望复用常驻模型时，选择 `tts.backend: "serve"`；只生成少量音频或希望沿用 CLI 时，选择 `tts.backend: "cli"`。
 
-CLI / serve 性能比较必须使用相同台词、角色参考音频、emotion_text、emotion_weight 和 speed；serve 首次上传音色的耗时应单独记录。
+CLI / serve 性能比较必须使用相同台词、角色参考音频、mode、emotion_text、emotion_weight、speed 和 seed；serve 首次上传音色的耗时应单独记录。
 
 ## 10. 其他视频功能
 
@@ -365,7 +427,7 @@ V3 已有功能保持不变：
 | 普通字幕显示不完整 | 调整 max_chars_per_line、font_size 和左右边距后重渲染 |
 | 字幕与语音略有偏差 | 当前按文本长度和标点停顿估算；可优化分句，避免过长且不规则的停顿 |
 | YoVoice CLI 超时 | 调大对应 `timeout_sec`；失败日志保存在 `build/logs/` |
-| serve 返回 HTTP 400 | 检查请求是否包含顶层 `mode: "text"` 和 `emotionText`，以及 `voiceId` 是否属于已上传的参考音色 |
+| serve 返回 HTTP 400 | 检查顶层 `mode`，仅 text 模式需要 `emotionText`，以及 `voiceId` 是否属于已上传的参考音色 |
 | serve 返回 `ConnectionRefusedError` | 检查 YoVoice serve 是否正在运行，以及 `base_url`、端口是否与 `127.0.0.1:8080` 一致 |
 | serve 返回 401 / 403 | 检查服务启动时的 Token 与 `token_env` 指向的环境变量是否一致 |
 | serve 生成成功但音色与 CLI 不同 | 确认 CLI 与 serve 使用同一 speaker 对应的参考音频、IndexTTS 2.5 模型和相同 emotion_text；检查 serve 请求中的 voiceId |
@@ -383,7 +445,7 @@ python -m unittest discover -s tests -v
 
 ## 13. YoVoice 常驻 serve 模式（IndexTTS 2.5）
 
-CLI 和 serve 共用 `scripts/generate_tts.py`。只需将 `render_config.json` 中的 `tts.backend` 设置为 `cli` 或 `serve`；模型、speaker 参考音频、台词、`emotion_text` 和最终生效的 `emotion_weight` / `speed` 均保持一致。
+CLI 和 serve 共用 `scripts/generate_tts.py`。只需将 `render_config.json` 中的 `tts.backend` 设置为 `cli` 或 `serve`；模型、speaker 参考音频、台词、`emotion_text` 和最终生效的 `mode`、`emotion_weight`、`speed` 和 `seed` 均保持一致。
 
 ### 13.1 启动 YoVoice 服务
 
@@ -424,7 +486,7 @@ curl -sS -H "Authorization: Bearer $YOVOICE_API_TOKEN" \
 python scripts/check_yovoice_serve.py projects/demo
 ```
 
-检查脚本会验证配置模型为 `index-2.5-q8`、服务是否能匹配该模型，以及 Generation Schema 是否包含 `text`、`modelId`、`voiceId`、`mode` 和 `emotionText`。
+检查脚本会验证配置模型为 `index-2.5-q8`、服务是否能匹配该模型，以及 Generation Schema 是否支持项目事件所需的字段，包括 text 模式的 `emotionText` 和固定种子的 `seed`。
 
 也可以查看：
 
@@ -449,7 +511,7 @@ python scripts/check_yovoice_serve.py projects/demo
 }
 ```
 
-`mode` 和 `emotionText` 位于 Generation 顶层。不要把它们放入 `modelOptions.index_tts2`。本项目不发送其他模型专属指令、采样参数或高级选项；IndexTTS 其余控制沿用 YoVoice 默认值。
+`mode` 和各控制参数位于 Generation 顶层。`speaker` 模式省略 `emotionText`，自动种子省略 `seed`。
 
 ### 13.4 运行与恢复
 

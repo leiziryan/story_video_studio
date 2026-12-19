@@ -50,6 +50,8 @@
   "max_chars_per_line": {
     "label": "每行字数"
   },
+  "mode": {"label": "情绪模式"},
+  "seed": {"label": "随机种子（-1 自动）"},
   "emotion_weight": {
     "label": "情绪强度",
     "widget": "slider",

@@ -180,6 +180,8 @@
                   "minimum": 0.5,
                   "maximum": 2
                 },
+                "mode": {"type": "string", "enum": ["text", "speaker"], "default": "text"},
+                "seed": {"type": "integer", "minimum": -1, "default": -1},
                 "emotion_weight": {
                   "type": "number",
                   "minimum": 0,

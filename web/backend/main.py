@@ -126,12 +126,6 @@ def load(path):
 def schemas():
     story = read(ROOT / "schemas/story.schema.json")
     config = read(ROOT / "schemas/render_config.schema.json")
-    controls = story["properties"]["shots"]["items"]["properties"]["voice_events"][
-        "items"
-    ]["properties"]
-    config["properties"]["tts"]["properties"]["defaults"]["properties"].update(
-        {k: controls[k] for k in ("emotion_weight", "speed")}
-    )
     return {
         "story": story,
         "config": config,

@@ -54,7 +54,7 @@ class FakeYoVoiceHandler(BaseHTTPRequestHandler):
             props = {
                 "text": {}, "modelId": {}, "voiceId": {},
                 "mode": {}, "emotionText": {}, "emotionStrength": {}, "speed": {},
-                "referenceText": {}, "modelOptions": {},
+                "referenceText": {}, "modelOptions": {}, "seed": {},
             }
             self._json({
                 "paths": {
@@ -161,7 +161,7 @@ class YoVoiceServeClientTests(unittest.TestCase):
 
     def _generate(
         self, event_id="voice_001", emotion_text="自然、平静。",
-        emotion_weight=0.6, speed=1.0, reference=None, voice_id=None, force=False,
+        emotion_weight=0.6, speed=1.0, reference=None, voice_id=None, force=False, mode="text", seed=-1,
     ):
         text_path = self.project / "build" / "tts_text" / f"{event_id}.txt"
         text_path.write_text("你好，欢迎来到森林。", encoding="utf-8")
@@ -176,6 +176,7 @@ class YoVoiceServeClientTests(unittest.TestCase):
                 "reference": str(reference or self.reference),
                 "voice_id": voice_id or "",
                 "emotion_text": emotion_text,
+                "mode": mode, "seed": seed,
                 "emotion_weight": emotion_weight,
                 "speed": speed,
             },
@@ -187,6 +188,16 @@ class YoVoiceServeClientTests(unittest.TestCase):
             },
             force=force,
         ), output
+
+    def test_speaker_omits_text_and_seed_changes_request(self):
+        self._generate(mode="speaker", seed=0, emotion_text="")
+        self._generate(mode="speaker", seed=2026, emotion_text="")
+        self._generate(mode="text", seed=2026)
+        a, b, c = self.server.requests
+        self.assertEqual((a["mode"], a["seed"], b["seed"]), ("speaker", 0, 2026))
+        self.assertNotIn("emotionText", a)
+        self.assertEqual((c["mode"], c["seed"]), ("text", 2026))
+        self.assertIn("emotionText", c)
 
     def test_payload_contains_only_index_tts_emotion_fields(self):
         payload = build_generation_payload(

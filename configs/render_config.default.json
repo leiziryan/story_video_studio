@@ -55,12 +55,16 @@
   },
   "output": "build/final.mp4",
   "tts": {
-    "backend": "cli",
+    "backend": "serve",
     "cli_path": "yovoice",
     "model": "index-2.5-q8",
     "voices": {
       "voice_narrator": {
-        "reference": "assets/reference/narrator.wav"
+        "reference": "assets/reference/voice_narrator.wav",
+        "mode": "text",
+        "emotion_weight": 0.3,
+        "speed": 0.95,
+        "seed": 2026
       },
       "voice_001": {
         "reference": "assets/reference/voice_001.wav"
