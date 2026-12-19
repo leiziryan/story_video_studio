@@ -446,6 +446,92 @@ test "$mode" = speaker && (test "$seed" = 73 || test "$seed" = 42) && cp "$ref" 
             self.assertEqual(self.client.get("/api/media/test/" + s["file"]).content, server.wav_bytes)
         self.assertEqual(snapshot(), before)
 
+    def test_balance_without_tts(self):
+        from voice_timeline import assemble_shot_audio, write_voice_timeline, voice_signature
+        from voice_balance import measure
+
+        story = self.data["story"]
+        shot = story["shots"][0]
+        sid = shot["id"]
+        events = studio.flatten_voice_events(story)
+        eid = events[0]["id"]
+        source = self.path / "assets/voice_events" / f"{eid}.wav"
+        audio = self.path / "assets/voice" / f"{sid}.wav"
+        with wave.open(str(source), "wb") as w:
+            w.setparams((1, 2, 24000, 0, "NONE", ""))
+            w.writeframes((2400*np.sin(np.arange(24000)*2*np.pi*440/24000)).astype("<i2").tobytes())
+        entry = assemble_shot_audio(shot_id=sid, events=events, event_paths={eid:source},
+                                    output_path=audio)
+        entry["voice_signature"] = voice_signature(shot)
+        timeline = self.path / "build/voice_timeline.json"
+        write_voice_timeline(timeline, {sid:entry})
+        original, raw, timing = audio.read_bytes(), source.read_bytes(), timeline.read_bytes()
+        folder = self.path / "build/voice_balance"
+        self.task("balance", balance={"mode":"analyze"})
+        report = self.client.get(self.url).json()["balance"]
+        self.assertEqual(report["ready"], [sid])
+        self.assertGreater(report["roles"]["voice_narrator"]["auto"], 0)
+        self.task("balance", balance={"mode":"audition", "sid":sid})
+        self.assertEqual(audio.read_bytes(), original)
+        self.assertAlmostEqual(measure(folder / "audition.wav")[0], -18, delta=0.2)
+        self.task("balance", balance={"mode":"apply"})
+        self.assertEqual(audio.read_bytes(), (folder / "audition.wav").read_bytes())
+        self.assertEqual(next(folder.glob("shot_001-*.wav")).read_bytes(), original)
+        before = audio.stat().st_mtime_ns
+        self.task("balance", balance={"mode":"apply"})
+        self.assertEqual(before, audio.stat().st_mtime_ns)
+        self.task("balance", balance={"mode":"apply","auto":False,"trims":{"voice_narrator":-3}})
+        self.assertAlmostEqual(measure(audio)[0], report["roles"]["voice_narrator"]["lufs"]-3, delta=0.2)
+        self.assertEqual(timeline.read_bytes(), timing)
+        self.assertEqual(source.read_bytes(), raw)
+        source.unlink()
+        before = audio.read_bytes()
+        self.task("balance", balance={"mode":"apply"})
+        self.assertEqual(audio.read_bytes(), before)
+        self.assertIn(sid, self.client.get(self.url).json()["balance"]["skipped"])
+
+    def test_balance_multiple_roles_and_peak_limit(self):
+        from voice_timeline import assemble_shot_audio, write_voice_timeline, voice_signature
+        from voice_balance import measure, process
+        story = self.data["story"]
+        story["voice_cast"].append(dict(story["voice_cast"][0], id="voice_001",
+            type="character", character_id="char_001", name="小兔"))
+        first = story["shots"][0]
+        line = first["voice_events"][0]
+        first["voice_events"].append(dict(line, id="voice_001_002", type="dialogue",
+                                           speaker_id="voice_001"))
+        story["shots"].append(dict(first, id="shot_002",
+                                    voice_events=[dict(line, id="voice_002_001")]))
+        studio.write(self.path / "story.json", story)
+        entries = {}
+        for shot in story["shots"]:
+            sid = shot["id"]
+            events = studio.flatten_voice_events(story, {sid})
+            paths = {}
+            for e in events:
+                path = self.path / "assets/voice_events" / (e["id"]+".wav")
+                paths[e["id"]] = path
+                amplitude = 26000 if e["speaker_id"] == "voice_001" else 1800
+                with wave.open(str(path), "wb") as w:
+                    w.setparams((1,2,24000,0,"NONE",""))
+                    w.writeframes((amplitude*np.sin(np.arange(24000)*2*np.pi*440/24000)).astype("<i2").tobytes())
+            entries[sid] = assemble_shot_audio(shot_id=sid, events=events, event_paths=paths,
+                output_path=self.path / "assets/voice" / (sid+".wav"))
+            entries[sid]["voice_signature"] = voice_signature(shot)
+        write_voice_timeline(self.path / "build/voice_timeline.json", entries)
+        report = process(self.path, {"mode":"apply"})
+        self.assertLess(report["roles"]["voice_001"]["auto"], 0)
+        self.assertGreater(report["roles"]["voice_narrator"]["auto"], 0)
+        mixed = self.path / "assets/voice/shot_001.wav"
+        with wave.open(str(mixed)) as wav:
+            pcm = np.frombuffer(wav.readframes(wav.getnframes()), "<i2").reshape(-1,2)
+        self.assertAlmostEqual(float(np.max(pcm[:48000]))/np.max(pcm[-48000:]), 1, delta=.03)
+        with patch("voice_balance.measure", side_effect=AssertionError("cache miss")):
+            report = process(self.path, {"mode":"apply","trims":{"voice_001":12},"peak":-6})
+        self.assertEqual(report["changed"], ["shot_001"])
+        self.assertEqual(report["roles"]["voice_001"]["limited"], 1)
+        self.assertLessEqual(measure(mixed)[1], -6)
+
     def test_task_paths(self):
         shot = self.data["story"]["shots"][0]
         sid = shot["id"]
@@ -455,6 +541,7 @@ test "$mode" = speaker && (test "$seed" = 73 || test "$seed" = 42) && cp "$ref" 
         unrelated.parent.mkdir()
         unrelated.symlink_to("../../assets/reference/voice_narrator.wav")
         targets = {
+            "balance": "build/voice_balance",
             "prepare": "build/tts_manifest.csv",
             "tts-plan": f"build/tts_text/{eid}.txt",
             "tts": "build/voice_timeline.json.tmp",

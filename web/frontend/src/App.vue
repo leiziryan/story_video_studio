@@ -4,6 +4,7 @@ import { ElMessage } from "element-plus";
 import Ajv from "ajv";
 import CodexExamples from "./CodexExamples.vue";
 import ServeStatus from "./ServeStatus.vue";
+import VoiceBalance from "./VoiceBalance.vue";
 import TtsLab from "./TtsLab.vue";
 import Fields from "./Fields.vue";
 import ReviewSheets from "./ReviewSheets.vue";
@@ -88,6 +89,7 @@ const steps = [
 ];
 const locked = computed(() => busy.value || dirty.value || jsonEdited.value || pending.value || !!state.value.length || !revision.value);
 const sources = ref<string[]>([]), tasks = ref<string[]>([]);
+const balance = ref<any>(null);
 const shotInfo = ref<Record<string,any>>({});
 function voiceStatus(id:string) {
   if (!asset(id,"voice")) return "待生成";
@@ -103,6 +105,7 @@ function inventory(r:any) {
   sources.value = r.sources;
   tasks.value = r.tasks;
   shotInfo.value = r.shot_info;
+  balance.value = r.balance;
   files.value = r.files;
   stamp.value = Date.now();
 }
@@ -717,6 +720,9 @@ window.onbeforeunload = (e) => {
         </div>
       </section>
     </div>
+    <VoiceBalance v-if="tab === 3" :key="name" :report="balance" :locked="locked"
+      :sid="shot.id" :cast="s.voice_cast || []" :media="media" :busy="busy"
+      @submit="run('balance', undefined, {balance: $event})" />
     <div v-if="tab === 2 || tab === 3" class="editor">
       <section class="rail">
         <div class="line">

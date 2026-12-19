@@ -18,6 +18,7 @@ def assemble_shot_audio(
     ffmpeg: str | None = None,
     ffprobe: str | None = None,
     silent_duration_sec: float = 0.0,
+    gains_db: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Concatenate a shot's event WAVs and configured pauses in event order."""
     ffmpeg = ffmpeg or require_tool("ffmpeg")
@@ -65,10 +66,12 @@ def assemble_shot_audio(
         duration = probe_duration(path, ffprobe)
         input_args.extend(["-i", str(path)])
         label = f"voice{index}"
+        gain = (gains_db or {}).get(event_id, 0.0)
+        volume = f"volume={gain:.4f}dB," if gain else ""
         filters.append(
             f"[{index}:a]aresample=48000,"
             f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"asetpts=PTS-STARTPTS[{label}]"
+            f"{volume}asetpts=PTS-STARTPTS[{label}]"
         )
         concat_labels.append(f"[{label}]")
         start = cursor

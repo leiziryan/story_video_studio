@@ -30,11 +30,13 @@ from validate import validate_story_continuity
 from generate_tts import resolve_event_tts_config
 from voice_events import flatten_voice_events
 import tts_lab
+import voice_balance
 from yovoice_auth import client_token, TOKEN_ENV
 from yovoice_serve_client import YoVoiceServeClient, YoVoiceHTTPError
 
 ACTIONS = {
     "tts-lab": ["tts_lab"],
+    "balance": ["voice_balance"],
     "prepare": ["prepare_tts"],
     "tts-plan": ["generate_tts", "--all", "--dry-run"],
     "tts": ["generate_tts", "--all"],
@@ -329,6 +331,17 @@ def previous_preview(name: str, sid: str, stamp: str):
     return FileResponse(clip)
 
 
+def balance_report(path):
+    folder = path / "build/voice_balance"
+    report = folder / "report.json"
+    if any(p.is_symlink() for p in (folder.parent, folder, report)) or not report.is_file():
+        return None
+    try:
+        return {k: v for k, v in read(report).items() if k != "applied"}
+    except (HTTPException, AttributeError):
+        return None
+
+
 @app.get("/api/project/{name}")
 def open_project(name: str):
     path = project(name)
@@ -346,6 +359,7 @@ def open_project(name: str):
             p.stem for p in (path / "build/visual_tasks").glob("*.json") if p.is_file()
         ],
         "shot_info": shot_inventory(path, data["story"]),
+        "balance": balance_report(path),
         "versions": sorted(
             (p.stem for p in (HISTORY / name).glob("*.json")), reverse=True
         ),
@@ -489,13 +503,13 @@ async def execute(job, path, action):
             str(path),
             *args,
             cwd=ROOT,
-            stdin=asyncio.subprocess.PIPE if action == "tts-lab" else None,
+            stdin=asyncio.subprocess.PIPE if job["request"] is not None else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=True,
             limit=2**20,
         )
-        if action == "tts-lab":
+        if job["request"] is not None:
             proc.stdin.write(json.dumps(job["request"]).encode())
             await proc.stdin.drain()
             proc.stdin.close()
@@ -531,6 +545,13 @@ def check_task_paths(path, data, action, selected):
 
     story, config = data["story"], data["config"]
     shots = [s for s in story["shots"] if not selected or s["id"] == selected]
+    if action == "balance":
+        check("build/voice_balance", tree=True)
+        check("build/voice_timeline.json")
+        for event in flatten_voice_events(story):
+            check(f"assets/voice_events/{event['id']}.wav")
+            check(f"assets/voice/{event['shot_id']}.wav")
+        return
     if action == "prepare":
         for name in ("tts_manifest.csv", "tts_manifest.json", "narration_all.txt"):
             check(f"build/{name}")
@@ -692,6 +713,12 @@ async def start(name: str, action: str, payload: dict):
         if problems:
             raise HTTPException(422, "；".join(problems[:4]))
         check_task_paths(path, data, action, sid)
+        if action == "balance":
+            request = payload.get("balance")
+            try:
+                voice_balance.settings(request, {e["speaker_id"] for e in flatten_voice_events(data["story"])})
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
     key = str(time.time_ns())
     if len(jobs) >= 10:
         jobs.pop(next(iter(jobs)))
