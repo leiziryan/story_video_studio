@@ -3,6 +3,7 @@ import { computed, ref, watch, onMounted } from "vue";
 import { ElMessage } from "element-plus";
 import Ajv from "ajv";
 import CodexExamples from "./CodexExamples.vue";
+import ServeStatus from "./ServeStatus.vue";
 import TtsLab from "./TtsLab.vue";
 import Fields from "./Fields.vue";
 import ReviewSheets from "./ReviewSheets.vue";
@@ -539,6 +540,7 @@ window.onbeforeunload = (e) => {
       <option v-for="p in meta?.projects" :key="p">{{ p }}</option></select
     ><button @click="wizard" :disabled="busy">＋ 新建项目</button
     ><span class="grow"></span>
+    <ServeStatus :project="revision ? name : ''" :revision="revision" :tab="tab" />
     <template v-if="data"
       ><small>{{
         busy

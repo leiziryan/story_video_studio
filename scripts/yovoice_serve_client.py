@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from yovoice_auth import client_token
 from common import ProjectError
 from voice_events import validate_tts_control_value
 
@@ -30,10 +31,16 @@ class YoVoiceHTTPError(ProjectError):
         self.code = code
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class YoVoiceServeClient:
     def __init__(self, base_url: str, token: str, *, request_timeout_sec: float = 30.0):
         self.base_url = base_url.rstrip("/")
         self.token = token.strip()
+        self.opener = urllib.request.build_opener(_NoRedirect())
         self.request_timeout_sec = max(1.0, float(request_timeout_sec))
         if not self.token:
             raise ProjectError("YoVoice serve Token 为空；请设置 token_env 指定的环境变量")
@@ -51,6 +58,8 @@ class YoVoiceServeClient:
         timeout: float | None = None,
     ) -> tuple[bytes, dict[str, str], int]:
         url = path if path.startswith("http://") or path.startswith("https://") else self.base_url + (path if path.startswith("/") else "/" + path)
+        if urllib.parse.urlsplit(url)[:2] != urllib.parse.urlsplit(self.base_url)[:2]:
+            raise ProjectError("拒绝将 YoVoice 凭据发送到其他服务地址")
         headers = {"Authorization": f"Bearer {self.token}"}
         body: bytes | None = None
         if json_body is not None:
@@ -61,7 +70,7 @@ class YoVoiceServeClient:
             headers["Content-Type"] = content_type or "application/octet-stream"
         request = urllib.request.Request(url, data=body, headers=headers, method=method.upper())
         try:
-            with urllib.request.urlopen(request, timeout=timeout or self.request_timeout_sec) as response:
+            with self.opener.open(request, timeout=timeout or self.request_timeout_sec) as response:
                 return response.read(), dict(response.headers.items()), response.status
         except urllib.error.HTTPError as exc:
             raw = exc.read()
@@ -74,7 +83,7 @@ class YoVoiceServeClient:
             detail = error.get("params", {}).get("detail") if isinstance(error, dict) and isinstance(error.get("params"), dict) else None
             message = detail or (error.get("message") if isinstance(error, dict) else None) or raw.decode("utf-8", errors="replace")[:1000] or str(exc)
             if exc.code in (401, 403):
-                message = f"YoVoice serve 认证失败（HTTP {exc.code}），检查 Token 环境变量。{message}"
+                message = "YoVoice 认证失败，请用 bash yovoice/start.sh 和 bash web/start.sh 重新启动。"
             elif exc.code == 409 and code and "busy" in str(code).lower():
                 message = f"YoVoice serve 当前繁忙（HTTP 409）。{message}"
             raise YoVoiceHTTPError(f"HTTP {exc.code}: {message}", exc.code, str(code) if code else None) from exc
@@ -337,13 +346,12 @@ def generate_with_serve(
     total_started = time.time()
     base_url = str(serve_cfg.get("base_url", "http://127.0.0.1:8080")).rstrip("/")
     token_env = str(serve_cfg.get("token_env", "YOVOICE_API_TOKEN"))
-    token = os.environ.get(token_env, "")
     if dry_run and not verbose:
-        return f"serve {base_url} (token from {token_env})", 0.0
+        return f"serve {base_url}", 0.0
 
     if not dry_run:
         client = YoVoiceServeClient(
-            base_url, token,
+            base_url, client_token(base_url, token_env),
             request_timeout_sec=float(serve_cfg.get("request_timeout_sec", 30)),
         )
     event_id = str(shot["id"])

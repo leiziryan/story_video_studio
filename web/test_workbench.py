@@ -20,6 +20,7 @@ class WorkbenchTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
+        self.enterContext(patch.dict("os.environ", {"HOME": str(root)}))
         swap = patch.multiple(studio, PROJECTS=root, HISTORY=root / ".versions")
         swap.start()
         self.addCleanup(swap.stop)
@@ -291,6 +292,15 @@ class WorkbenchTest(unittest.TestCase):
         from http.server import ThreadingHTTPServer
         from tests.test_yovoice_serve_client import FakeYoVoiceHandler, make_wav
 
+        # Keep the mock HTTP service isolated from the repository credential,
+        # including the subprocess launched by the workbench.
+        sandbox = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        shutil.copytree(studio.ROOT / "scripts", sandbox / "scripts",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        for subdir in ("schemas", "configs"):
+            (sandbox / subdir).symlink_to(studio.ROOT / subdir)
+        self.enterContext(patch.object(studio, "ROOT", sandbox))
+        self.enterContext(patch("yovoice_auth.token_file", return_value=sandbox / "yovoice.token"))
         refs = ["assets/reference/甲.wav", "assets/reference/b.wav"]
         server = ThreadingHTTPServer(("127.0.0.1", 0), FakeYoVoiceHandler)
         server.token, server.jobs, server.requests, server.voice_uploads = "x" * 64, {}, [], 0
@@ -319,6 +329,14 @@ class WorkbenchTest(unittest.TestCase):
                      mode="text", emotion_text="惊讶", emotion_weight=0.3, speed=0.95, seed=0)
         with patch.dict(os.environ, {"YOVOICE_API_TOKEN": server.token}):
             self.task("tts-lab", trial=trial)
+        status = "/api/yovoice/status?name=test"
+        with patch.dict(os.environ, {"YOVOICE_API_TOKEN": server.token}):
+            self.assertEqual(self.client.get(status).json()["state"], "ok")
+        with patch.dict(os.environ, {"YOVOICE_API_TOKEN": "y" * 64}):
+            response = self.client.get(status)
+            self.assertEqual(response.json()["state"], "unauthorized")
+            self.assertNotIn("y" * 64, response.text)
+            self.assertNotIn(server.token, response.text)
         self.assertEqual([r["voiceId"] for r in server.requests], ["voice-test-1", "voice-test-2"])
         self.assertTrue(all(r["seed"] == 0 and r["text"] == trial["text"] for r in server.requests))
         groups = [

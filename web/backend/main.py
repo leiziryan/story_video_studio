@@ -30,6 +30,8 @@ from validate import validate_story_continuity
 from generate_tts import resolve_event_tts_config
 from voice_events import flatten_voice_events
 import tts_lab
+from yovoice_auth import client_token, TOKEN_ENV
+from yovoice_serve_client import YoVoiceServeClient, YoVoiceHTTPError
 
 ACTIONS = {
     "tts-lab": ["tts_lab"],
@@ -427,6 +429,34 @@ def media(name: str, file: str):
     if file not in inventory(path) or Path(file).suffix.lower() not in MEDIA:
         raise HTTPException(404)
     return FileResponse(inside(path, file))
+
+
+@app.get("/api/yovoice/status")
+def yovoice_status(name: str = ""):
+    """Only probe the saved local endpoint and return sanitized status."""
+    cfg = read(project(name) / FILES["config"]) if name else {}
+    serve = cfg.get("tts", {}).get("serve", {})
+    url = serve.get("base_url", "http://127.0.0.1:8080")
+    if not isinstance(url, str) or not re.fullmatch(r"http://(?:localhost|127\.0\.0\.1):[0-9]{1,5}", url):
+        return {"state": "config"}
+    if not 1 <= int(url.rsplit(":", 1)[1]) <= 65535 or serve.get("token_env", TOKEN_ENV) != TOKEN_ENV:
+        return {"state": "config"}
+    try:
+        client = YoVoiceServeClient(url, client_token(url, TOKEN_ENV), request_timeout_sec=3)
+    except ProjectError:
+        return {"state": "token", "url": url}
+    try:
+        status = client.get_status()
+    except YoVoiceHTTPError as exc:
+        state = "unauthorized" if exc.status in (401, 403) else "unexpected"
+    except ProjectError as exc:
+        state = "offline" if isinstance(exc.__cause__, OSError) else "unexpected"
+    else:
+        if "ready" in status or ("engine" in status and "activity" in status):
+            state = "starting" if status.get("ready") is False else "ok"
+        else:
+            state = "unexpected"
+    return {"state": state, "url": url}
 
 
 @app.get("/api/tts-lab/{name}")

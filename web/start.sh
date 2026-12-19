@@ -15,4 +15,4 @@ if [[ ! -x .venv/bin/python || ! -f web/frontend/dist/index.html ]]; then
 fi
 export PATH="$PWD/.venv/bin:$PATH"
 echo '浏览器打开 http://127.0.0.1:8000 ，按 Ctrl+C 停止'
-exec .venv/bin/python -m web.backend.main
+exec .venv/bin/python scripts/yovoice_auth.py web

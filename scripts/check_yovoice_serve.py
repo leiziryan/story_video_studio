@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Any
 
+from yovoice_auth import client_token
 from common import ProjectError, get_project_files
 from voice_events import flatten_voice_events, resolve_event_tts_controls
 from yovoice_serve_client import YoVoiceServeClient, _request_body_properties
@@ -36,7 +36,7 @@ def main() -> int:
             raise ProjectError("render_config.json 的 tts.serve 必须是对象")
         base_url = str(serve.get("base_url", "http://127.0.0.1:8080"))
         token_env = str(serve.get("token_env", "YOVOICE_API_TOKEN"))
-        token = os.environ.get(token_env, "")
+        token = client_token(base_url, token_env)
         client = YoVoiceServeClient(base_url, token, request_timeout_sec=float(serve.get("request_timeout_sec", 30)))
         status = client.get_status()
         models = client.get_models()

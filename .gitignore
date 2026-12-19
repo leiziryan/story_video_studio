@@ -33,3 +33,7 @@ env/
 web/frontend/node_modules/
 web/frontend/dist/
 .workbench/
+
+# Local YoVoice credential and atomic creation files
+/yovoice.token
+/.yovoice.token.*

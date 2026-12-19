@@ -1,6 +1,6 @@
 # 水彩绘本故事视频 · Python 手动生产
 
-可以使用[本地工作台](web/README.md)或下列 CLI 分阶段制作。两者共用 Python 脚本。首次启动运行 `bash web/start.sh --setup`，日常运行 `bash web/start.sh`。默认展示 projects/demo 的 17 镜故事，包含 1 个动画镜头和 16 个静态镜头。示例提供故事、配置和参考声音，未预制分镜源码或成片。
+可以使用[本地工作台](web/README.md)或下列 CLI 分阶段制作。两者共用 Python 脚本。首次启动运行 `bash web/start.sh --setup`，日常运行 `bash web/start.sh`，使用常驻配音时另开终端运行 `bash yovoice/start.sh`。默认展示 projects/demo 的 17 镜故事，包含 1 个动画镜头和 16 个静态镜头。示例提供故事、配置和参考声音，未预制分镜源码或成片。
 
 ## 如何与 Codex 交互
 
@@ -431,7 +431,7 @@ V3 已有功能保持不变：
 | YoVoice CLI 超时 | 调大对应 `timeout_sec`；失败日志保存在 `build/logs/` |
 | serve 返回 HTTP 400 | 检查顶层 `mode`，仅 text 模式需要 `emotionText`，以及 `voiceId` 是否属于已上传的参考音色 |
 | serve 返回 `ConnectionRefusedError` | 检查 YoVoice serve 是否正在运行，以及 `base_url`、端口是否与 `127.0.0.1:8080` 一致 |
-| serve 返回 401 / 403 | 检查服务启动时的 Token 与 `token_env` 指向的环境变量是否一致 |
+| serve 返回 401 / 403 | 停止旧进程，按第 13.1 节用两个启动脚本重启，再点「测试连接」 |
 | serve 生成成功但音色与 CLI 不同 | 确认 CLI 与 serve 使用同一 speaker 对应的参考音频、IndexTTS 2.5 模型和相同 emotion_text；检查 serve 请求中的 voiceId |
 
 ## 12. 测试
@@ -453,34 +453,36 @@ CLI 和 serve 共用 `scripts/generate_tts.py`。只需将 `render_config.json` 
 
 先完全退出 YoVoice 桌面 App，确认没有其他进程占用同一数据目录。
 
-在终端 A 生成并显示 Token，复制输出的值，稍后在终端 B 使用。
+在仓库根目录打开两个终端。首次使用先执行 `bash web/start.sh --setup` 安装依赖并启动工作台。以后使用下面两条命令，顺序不限。
+
+**终端 A · YoVoice Serve**
 
 ```bash
-export YOVOICE_API_TOKEN="$(openssl rand -hex 32)"
-echo $YOVOICE_API_TOKEN
+bash yovoice/start.sh
 ```
 
-复制后，在同一个终端 A 启动服务。
+**终端 B · Web 工作台**
 
 ```bash
-yovoice serve \
-  --data-dir "$HOME/.yovoice" \
-  --listen 127.0.0.1:8080 \
-  --generation-timeout 30m
+bash web/start.sh
 ```
 
-保持服务运行。终端 B 设置相同 Token：
+打开 [本地工作台](http://127.0.0.1:8000)，查看顶部 YoVoice 状态。工作台在载入项目和进入「TTS 调试」时自动检测，也可点击「测试连接」。测试读取已保存项目的 `tts.serve.base_url`，只请求 `GET /v1/status`，不上传素材或生成音频。「已认证」表示请求通过，模型是否可用可按第 13.2 节另行检查。
 
-```bash
-export YOVOICE_API_TOKEN="终端 A 中生成的同一个 Token"
-```
+| 状态 | 处理方法 |
+|---|---|
+| 已认证 | 可开始试听，旁边显示地址和上次检测时间 |
+| 未连接 | 确认 Serve 正在运行，检查端口，启动后再点「测试连接」 |
+| 认证失败 | 旧服务可能仍使用手工设置的令牌。用 Ctrl+C 停止旧进程，改用两个脚本重启 |
+| 令牌不可用 | 检查仓库根目录中的令牌文件，权限异常时执行 `chmod 600 ./yovoice.token` |
+| 地址配置异常或接口异常 | 检查保存的项目地址是否指向本机 YoVoice。默认使用 `http://127.0.0.1:8080` |
 
-检查服务：
+**首次迁移和日常使用**
 
-```bash
-curl -sS -H "Authorization: Bearer $YOVOICE_API_TOKEN" \
-  http://127.0.0.1:8080/v1/status
-```
+- 两个脚本首次启动时共同创建 `./yovoice.token`，文件权限 600，已通过 .gitignore 排除。之后自动复用，两个终端无需手动设置或复制令牌。迁移后旧终端中的 `YOVOICE_API_TOKEN` 不会覆盖共享文件。
+- 启动脚本将令牌提供给 YoVoice Serve。工作台、项目的本机 Serve 配音和检查脚本直接读取文件。保留 `token_env` 的默认名称 `YOVOICE_API_TOKEN`。不要把令牌值写进项目 JSON、浏览器或日志。
+- Serve 默认使用 `~/.yovoice`，只监听本机 8080，单次生成超时 30 分钟。自定义端口可用 `bash yovoice/start.sh --port 8081`，并将项目 `tts.serve.base_url` 改为 `http://127.0.0.1:8081` 后保存。
+- 两个服务可分别用 Ctrl+C 停止。只用 CLI 配音时无需启动 Serve。要更换令牌，先停止两个服务，移除旧的共享令牌文件，再用上述脚本启动。旧令牌随旧服务停止而失效，其他使用该服务的客户端也需同步更新。
 
 ### 13.2 检查模型与接口字段
 
