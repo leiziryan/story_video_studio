@@ -1,0 +1,53 @@
+{
+  "parts": {
+    "contract": 1,
+    "asset": {"id": "fox", "version": 2},
+    "canvas": [512, 768], "origin": [256, 704], "pixelsPerUnit": 128,
+    "parts": [
+      {
+        "id": "body", "parent": null, "kind": "rigid", "drawOrder": 1,
+        "file": "assets/characters/fox/2/parts/body.png",
+        "position": [96, 120], "pivot": [160, 584]
+      },
+      {
+        "id": "tail", "parent": "body", "kind": "weighted_mesh", "drawOrder": 0,
+        "file": "assets/characters/fox/2/parts/tail.png",
+        "sheet": "assets/characters/fox/2/source/sheet.png", "crop": [510, 30, 192, 256],
+        "position": [290, 350], "pivot": [24, 230]
+      }
+    ]
+  },
+  "character": {
+    "contract": 1, "asset": {"id": "fox", "version": 2},
+    "model": "animation/characters/fox/2/compiled/skeleton.model.json",
+    "bones": {"root": "root", "tail": "tail_base"},
+    "controls": {"tail.raise": "tail_dial"}, "clips": {"idle": "rest"},
+    "capabilities": ["tailPhysics"]
+  },
+  "scene": {
+    "contract": 1, "asset": {"id": "forest", "version": 1},
+    "camera": {"type": "orthographic", "height": 10.5, "position": [0, 3, 10], "target": [0, 3, 0]},
+    "layers": [
+      {"id": "far", "file": "assets/backgrounds/forest_v1.png", "position": [0, 3, -6], "size": [8, 10.5]}
+    ]
+  },
+  "shots": [
+    {
+      "contract": 1, "id": "shot_001", "mode": "image", "scene": {"id": "forest", "version": 1},
+      "actors": [{"id": "kit", "character": {"id": "fox", "version": 2}, "position": [0, 0, 0], "scale": 1, "controls": {"tail.raise": 0.2}}]
+    },
+    {
+      "contract": 1, "id": "shot_002", "mode": "video", "scene": {"id": "forest", "version": 1},
+      "actors": [{"id": "kit", "character": {"id": "fox", "version": 2}, "position": [0, 0, 0], "scale": 1, "clip": "idle", "controls": {"tail.raise": 0.2}}],
+      "timeline": [
+        {"actor": "kit", "control": "tail.raise", "value": 0.8, "event": "voice_002_001", "edge": "start", "offsetSec": 0.125},
+        {"actor": "kit", "control": "tail.raise", "value": 0.2, "frame": 42}
+      ]
+    }
+  ],
+  "tasks": [
+    {"id": "shot_001", "mode": "image", "scene_id": "forest", "frames": 48, "fps": 24, "events": []},
+    {"id": "shot_002", "mode": "video", "scene_id": "forest", "frames": 60, "fps": 24,
+     "events": [{"id": "voice_002_001", "start_sec": 0.5, "end_sec": 1.6}]}
+  ]
+}

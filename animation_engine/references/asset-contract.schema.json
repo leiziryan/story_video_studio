@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "P1.1 资产与镜头接口样例集合（非生产任务）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["parts", "character", "scene", "shots", "tasks"],
+  "properties": {
+    "parts": {"$ref": "#/$defs/parts"},
+    "character": {"$ref": "#/$defs/character"},
+    "scene": {"$ref": "#/$defs/scene"},
+    "shots": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/shot"}},
+    "tasks": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/taskExcerpt"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+    "version": {"type": "integer", "minimum": 1},
+    "path": {"type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^:/\\\\]+(?:/[^:/\\\\]+)*$"},
+    "positive": {"type": "number", "exclusiveMinimum": 0},
+    "pixels": {"type": "integer", "minimum": 1},
+    "frame": {"type": "integer", "minimum": 0},
+    "xy": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+    "xyz": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+    "mapping": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z0-9_.-]+$"}, "additionalProperties": {"type": "string", "minLength": 1}},
+    "ref": {
+      "type": "object", "additionalProperties": false, "required": ["id", "version"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "version": {"$ref": "#/$defs/version"}}
+    },
+    "parts": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contract", "asset", "canvas", "origin", "pixelsPerUnit", "parts"],
+      "properties": {
+        "contract": {"const": 1},
+        "asset": {"$ref": "#/$defs/ref"},
+        "canvas": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/pixels"}},
+        "origin": {"$ref": "#/$defs/xy"},
+        "pixelsPerUnit": {"$ref": "#/$defs/positive"},
+        "parts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/part"}}
+      }
+    },
+    "part": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "file", "parent", "position", "pivot", "drawOrder", "kind"],
+      "dependentRequired": {"sheet": ["crop"], "crop": ["sheet"]},
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "file": {"$ref": "#/$defs/path"},
+        "sheet": {"$ref": "#/$defs/path"},
+        "crop": {
+          "type": "array", "minItems": 4, "maxItems": 4,
+          "prefixItems": [{"$ref": "#/$defs/frame"}, {"$ref": "#/$defs/frame"}, {"$ref": "#/$defs/pixels"}, {"$ref": "#/$defs/pixels"}]
+        },
+        "parent": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
+        "position": {"$ref": "#/$defs/xy"},
+        "pivot": {"$ref": "#/$defs/xy"},
+        "drawOrder": {"type": "integer"},
+        "kind": {"enum": ["rigid", "weighted_mesh", "face", "replacement"]}
+      }
+    },
+    "character": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contract", "asset", "model", "bones", "controls", "clips", "capabilities"],
+      "properties": {
+        "contract": {"const": 1}, "asset": {"$ref": "#/$defs/ref"},
+        "model": {"$ref": "#/$defs/path"},
+        "bones": {"$ref": "#/$defs/mapping", "required": ["root"]},
+        "controls": {"$ref": "#/$defs/mapping"}, "clips": {"$ref": "#/$defs/mapping"},
+        "capabilities": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}
+      }
+    },
+    "scene": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contract", "asset", "camera", "layers"],
+      "properties": {
+        "contract": {"const": 1}, "asset": {"$ref": "#/$defs/ref"},
+        "camera": {
+          "type": "object", "additionalProperties": false, "required": ["type", "position", "target"],
+          "properties": {
+            "position": {"$ref": "#/$defs/xyz"}, "target": {"$ref": "#/$defs/xyz"},
+            "type": {"enum": ["orthographic", "perspective"]},
+            "height": {"$ref": "#/$defs/positive"}, "fovY": {"$ref": "#/$defs/positive", "exclusiveMaximum": 180}
+          },
+          "if": {"properties": {"type": {"const": "perspective"}}},
+          "then": {"required": ["fovY"], "not": {"required": ["height"]}},
+          "else": {"required": ["height"], "not": {"required": ["fovY"]}}
+        },
+        "layers": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "file", "position", "size"],
+            "properties": {
+              "id": {"$ref": "#/$defs/id"}, "file": {"$ref": "#/$defs/path"}, "position": {"$ref": "#/$defs/xyz"},
+              "size": {"$ref": "#/$defs/xy", "items": {"$ref": "#/$defs/positive"}}
+            }
+          }
+        }
+      }
+    },
+    "actor": {
+      "type": "object", "additionalProperties": false, "required": ["id", "character", "position", "scale"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "character": {"$ref": "#/$defs/ref"},
+        "position": {"$ref": "#/$defs/xyz"}, "scale": {"$ref": "#/$defs/positive"},
+        "clip": {"$ref": "#/$defs/id"}, "controls": {"type": "object", "additionalProperties": {"$ref": "#/$defs/value"}}
+      }
+    },
+    "value": {"type": "number", "minimum": -1, "maximum": 1},
+    "cue": {
+      "type": "object", "additionalProperties": false, "required": ["actor", "control", "value"],
+      "properties": {
+        "actor": {"$ref": "#/$defs/id"}, "control": {"type": "string", "minLength": 1}, "value": {"$ref": "#/$defs/value"},
+        "frame": {"$ref": "#/$defs/frame"}, "event": {"type": "string", "minLength": 1},
+        "edge": {"enum": ["start", "end"]}, "offsetSec": {"type": "number"}
+      },
+      "oneOf": [
+        {"required": ["frame"], "not": {"anyOf": [{"required": ["event"]}, {"required": ["edge"]}, {"required": ["offsetSec"]}]}},
+        {"required": ["event", "edge"], "not": {"required": ["frame"]}}
+      ]
+    },
+    "shot": {
+      "type": "object", "additionalProperties": false, "required": ["contract", "id", "scene", "mode", "actors"],
+      "properties": {
+        "contract": {"const": 1}, "id": {"$ref": "#/$defs/id"}, "scene": {"$ref": "#/$defs/ref"},
+        "mode": {"enum": ["image", "video"]}, "actors": {"type": "array", "items": {"$ref": "#/$defs/actor"}},
+        "timeline": {"type": "array", "items": {"$ref": "#/$defs/cue"}}
+      },
+      "if": {"properties": {"mode": {"const": "image"}}},
+      "then": {"not": {"required": ["timeline"]}}
+    },
+    "taskExcerpt": {
+      "type": "object", "additionalProperties": false, "required": ["id", "mode", "scene_id", "frames", "fps", "events"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "mode": {"enum": ["image", "video"]}, "scene_id": {"$ref": "#/$defs/id"},
+        "frames": {"$ref": "#/$defs/pixels"}, "fps": {"$ref": "#/$defs/pixels"},
+        "events": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["id", "start_sec", "end_sec"],
+          "properties": {"id": {"type": "string", "minLength": 1}, "start_sec": {"type": "number", "minimum": 0}, "end_sec": {"$ref": "#/$defs/positive"}}
+        }}
+      }
+    }
+  }
+}
