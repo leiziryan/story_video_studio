@@ -201,6 +201,7 @@
             "type": "object",
             "required": ["action"],
             "properties": {
+              "motion_level": {"enum": ["ambient","subtle","action","performance","custom"]},
               "action": {"type": "string", "pattern": "\\S"},
               "expression": {"type": "string"},
               "environment": {"type": "string"},
@@ -237,6 +238,7 @@
     "visual_plan": {
       "type": "object",
       "properties": {
+        "strategy": {"type": "string"},
         "max_video_shots": {
           "type": "integer",
           "minimum": 0
@@ -248,7 +250,7 @@
         "video_backend": {
           "type": "string",
           "enum": [
-            "python"
+            "python", "threejs"
           ]
         }
       }
@@ -300,5 +302,21 @@
         }
       }
     }
-  }
+  },
+  "allOf": [{
+    "if": {"required":["visual_plan"], "properties":{"visual_plan":{"anyOf":[
+      {"required":["video_backend"],"properties":{"video_backend":{"const":"threejs"}}},
+      {"required":["strategy"],"properties":{"strategy":{"const":"full_animation"}}}
+    ]}}},
+    "then": {"properties":{
+      "visual_plan":{"required":["video_backend","strategy"],"not":{"required":["max_video_shots"]},
+        "properties":{"video_backend":{"const":"threejs"},"strategy":{"const":"full_animation"}}},
+      "shots":{"items":{"required":["visual_mode","animation","camera_motion","continuity","scene_id"],
+        "properties":{"visual_mode":{"const":"video"},"camera_motion":{"const":"none"},
+          "animation":{"required":["motion_level"]},
+          "continuity":{"required":["start_state","end_state"],"not":{"required":["frame_state"]},
+            "properties":{"start_state":{"type":"object"},"end_state":{"type":"object"}}}
+        }}}
+    }}
+  }]
 }

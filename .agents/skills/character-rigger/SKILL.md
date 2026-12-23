@@ -5,6 +5,10 @@ description: 为 story_video_studio 的分层角色设计或检查 rig-c 骨骼�
 
 # 角色绑定
 
+执行资产任务先读[绑定、编译与 check](references/build.md)和[本地角色工具](../../../animation_engine/tools/characters/README.md)。只执行授权的步骤，P1.3 不启动正式分镜。
+
+为全动画保留独立可恢复的中性姿态。按需求暴露待机、注视与眨眼控制，允许关闭自动循环和扰动以保持停顿。不要把镜内节奏固化到通用骨架。
+
 读[角色接口](../../../animation_engine/references/p1.md#assets)。按[专业指南索引](../../../animation_engine/references/professional-skills.md)先定位版本匹配的 rigc，再按任务读 rigc-rigging、rigc-face、rigc-motion 或 rigc-ingest。以当前包文档和类型为准。
 
 1. 从组装坐标建立父子骨骼及插槽。骨骼按关节旋转，图层按遮挡排序，二者分别维护。刚性肢体绑定单骨，柔性部件沿纵向布骨并规范化权重。所需语义映射到模型中的真实名称。

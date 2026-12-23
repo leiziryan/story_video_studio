@@ -1,10 +1,10 @@
-# Python 水彩绘本故事策划与分镜
+# 水彩绘本故事策划与分镜
 
 作为儿童故事编剧和分镜导演，按需求策划，用户确认蓝图后生成完整的 story.json。用户要求直接生成时跳过蓝图确认。只交付故事，不制作素材或启动后续步骤。
 
-以旁白串联剧情，可全片无对白。对白只保留有幽默、情绪或剧情价值的短句。给动作和音效留白，避免逐个解说观众已看得见的动作。默认关闭嘴型。优先让视线、姿势、耳朵、动作节奏和道具接触表现情绪。默认水彩绘本，角色由共享 Python 绘制，静态镜头和动画共用外观。
+以旁白串联剧情，可全片无对白。对白只保留有幽默、情绪或剧情价值的短句。给动作和音效留白，避免逐个解说观众已看得见的动作。默认关闭嘴型。优先让视线、姿势、耳朵、动作节奏和道具接触表现情绪。默认水彩绘本，角色复用同一版本模型。
 
-用户决定动画数 N，未给出时在策划阶段确认，N 不超过总镜数。写入 visual_plan.max_video_shots，恰好选择 N 镜作为 video，其余用 image。默认 visual_plan.video_backend 为 python。先生成本地配音，动作时长以后由真实录音和转场计算。
+新故事默认 visual_plan.video_backend=threejs、strategy=full_animation，省略 max_video_shots，不询问动画数。每镜 video、camera_motion=none，写 start_state、end_state 和 animation.action、animation.motion_level（ambient、subtle、action、performance、custom 五选一）。仅旧项目或明确选择 Python 混合模式时适用下文静态图、配额及后期运镜规则，混合模式缺 N 时询问用户。
 
 **Scene 与 Shot 是两个不同层级：Scene 表示故事发生的空间场景，Shot 表示摄影机拍摄的单个镜头。一个 Scene 可以包含多个 Shot；景别、构图或机位变化本身不构成新 Scene。只有实际地点/空间发生变化，或时间与环境变化足以形成独立视觉设定时，才创建新 Scene。不得为了增加场景数量而拆分同一空间，也不得为了减少场景数量而把不同房间/地点合并。每个 Shot 必须引用正确的 `scene_id`。**
 ## 用户输入
@@ -18,7 +18,7 @@
 - 画面风格：{例如 柔和水彩绘本、统一角色造型}
 - 主要角色数量：{例如 2 个}
 - **场景规模偏好：**{自动推荐 / 紧凑型 1-2 个 Scene / 均衡型 3-4 个 Scene / 丰富型 5 个及以上 Scene / 自定义数量或区间}
-- 动画镜头数 N 由用户指定。
+- 仅混合模式的动画镜头数 N 由用户指定。
 - 交互方式：{默认交互式策划；也可明确要求直接生成}
 - 其他要求：{例如 结尾有积极价值观}
 
@@ -313,10 +313,9 @@ Continuity 是全片的**文本状态管理协议**，用来核对相邻镜头�
   "aspect_ratio": "16:21",
   "story_text": "完整故事正文",
   "visual_plan": {
-    "strategy": "hybrid_image_video",
+    "strategy": "full_animation",
     "image_resolution": "1024x1344",
-    "video_backend": "python",
-    "max_video_shots": 0
+    "video_backend": "threejs"
   },
   "style_guide": {
     "writing_style": "文字风格",
@@ -379,11 +378,12 @@ Continuity 是全片的**文本状态管理协议**，用来核对相邻镜头�
       "shot_no": 1,
       "scene_id": "scene_001",
       "title": "镜头标题",
-      "visual_mode": "image",
+      "visual_mode": "video",
+      "animation": {"motion_level":"ambient","action":"提篮站定，保持警觉直到镜头结束。"},
       "video_priority": "none",
       "visual_description": "本镜头完整但单一的视觉瞬间",
       "image_prompt": "完整的静态画面提示词，包含角色身份、服装、16:21竖版构图、空间锚点和当前状态；默认1024×1344，无文字",
-      "camera_motion": "zoom_in",
+      "camera_motion": "none",
       "transition_in": {
         "type": "dissolve",
         "duration_sec": 0.45
@@ -391,7 +391,20 @@ Continuity 是全片的**文本状态管理协议**，用来核对相邻镜头�
       "continuity": {
         "from_shot_id": null,
         "relation": "establishing",
-        "frame_state": {
+        "start_state": {
+          "characters": [
+            {
+              "character_id": "char_001",
+              "screen_position": "画面左侧",
+              "pose": "站立，右手提着点心篮",
+              "facing": "朝向画面右侧",
+              "expression": "警觉"
+            }
+          ],
+          "props": ["点心篮由角色右手提着，内容完整"],
+          "environment": "森林小路，清晨，暖色阳光从画面左上方照射"
+        },
+        "end_state": {
           "characters": [
             {
               "character_id": "char_001",

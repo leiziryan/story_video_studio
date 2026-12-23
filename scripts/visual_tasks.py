@@ -16,10 +16,13 @@ def is_python(story):
 
 
 def check_story(story):
-    if story.get("visual_plan", {}).get("video_backend", "python") != "python":
-        raise ProjectError(
-            "请使用 Python 分镜模板，旧版项目需先更新 visual_plan 和动画动作"
-        )
+    plan = story.get("visual_plan", {})
+    backend = plan.get("video_backend", "python")
+    full = backend == "threejs"
+    if backend not in ("python", "threejs") or full != (plan.get("strategy") == "full_animation"):
+        raise ProjectError("Three.js 必须配套 full_animation，旧项目保留 python")
+    if full and "max_video_shots" in plan:
+        raise ProjectError("全动画项目不使用 max_video_shots")
     shots = story["shots"]
     ids = [s["id"] for s in shots]
     if (
@@ -32,6 +35,13 @@ def check_story(story):
     if count != story.get("visual_plan", {}).get("max_video_shots", count):
         raise ProjectError("动画分镜数量与 visual_plan.max_video_shots 不符")
     for s in shots:
+        if full:
+            state = s.get("continuity", {})
+            if (s.get("visual_mode") != "video" or "frame_state" in state
+                    or not all(isinstance(state.get(k), dict) for k in ("start_state", "end_state"))
+                    or s.get("animation", {}).get("motion_level") not in
+                    ("ambient", "subtle", "action", "performance", "custom")):
+                raise ProjectError(f"{s['id']} 全动画需要 video、运动等级及起止状态")
         if s.get("visual_mode") not in ("image", "video"):
             raise ProjectError(f"{s['id']} 缺少有效 visual_mode")
         if s["visual_mode"] == "video":
@@ -96,6 +106,7 @@ def build_task(root, story, config, index, timeline):
         else f"assets/images/{sid}.png"
     )
     return {
+        "video_backend": story.get("visual_plan", {}).get("video_backend", "python"),
         "project": str(root),
         "shot": shot,
         "characters": story.get("characters", []),
@@ -123,6 +134,7 @@ def build_task(root, story, config, index, timeline):
 
 def timing_record(task):
     return {
+        **({"video_backend": "threejs"} if task.get("video_backend") == "threejs" else {}),
         "events": [
             [e["id"], e["start_sec"], e["end_sec"]] for e in task["voice_timeline"]
         ],

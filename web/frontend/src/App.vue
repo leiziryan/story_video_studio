@@ -108,7 +108,9 @@ function inventory(r:any) {
   files.value = r.files;
   stamp.value = Date.now();
 }
+const full = computed(() => s.value?.visual_plan?.video_backend === "threejs");
 function syncCount() {
+  if (full.value) return;
   s.value.visual_plan ??= {video_backend:"python"};
   s.value.visual_plan.max_video_shots = videos.value.length;
 }
@@ -380,7 +382,7 @@ function addShot() {
         : "location_change";
   }
   x.sfx_notes = [];
-  if (x.animation) x.animation = {action:"", beats:[]};
+  if (x.animation) x.animation = {action:"", beats:[], ...(full.value ? {motion_level:"subtle"} : {})};
   a.push(x);
   syncCount();
   index.value = a.length - 1;
@@ -490,7 +492,7 @@ function listen(id: string) {
 async function run(action: string, sid?:string, options:Record<string,unknown>={}) {
   if (action === "tts-lab" ? busy.value || !revision.value : locked.value) return;
   if (action === "visual-render" && !confirm(
-    "将执行该项目的 Python 源码，请确认来源可信。" +
+    "将执行该项目的分镜源码及扩展，请确认来源可信。" +
     (sid ? " 将备份并替换 " + sid + " 的正式素材。" : " 已有素材会跳过。")
   )) return;
   if (["tts","render"].includes(action) && !confirm("将运行本地任务并更新生成文件，继续？")) return;
@@ -606,9 +608,9 @@ window.onbeforeunload = (e) => {
           ><div class="fields">
             <div>
               <label>角色与动画</label>
-              <p>Python 程序化绘本 · 默认关闭嘴型</p>
+              <p>{{ full ? "Three.js 全动画" : "Python 程序化绘本" }} · 默认关闭嘴型</p>
             </div>
-            <div>
+            <div v-if="!full">
               <label>指定动画镜头数</label>
               <input type="number" min="0" v-model.number="s.visual_plan.max_video_shots"/>
               <small>当前 {{ videos.length }} 镜。切换分镜类型会同步实际数量。</small>
@@ -649,7 +651,8 @@ window.onbeforeunload = (e) => {
               分辨率: c.video.width + 'x' + c.video.height,
               帧率: c.video.fps,
               视觉: s.style_guide?.visual_style,
-              video_backend: 'python',
+              video_backend: s.visual_plan?.video_backend || 'python',
+              strategy: s.visual_plan?.strategy,
               指定动画镜头数: s.visual_plan?.max_video_shots,
             })
           "
@@ -789,6 +792,7 @@ window.onbeforeunload = (e) => {
           <template v-if="shot.continuity"
             ><div class="line">
               <button
+                v-if="!full"
                 :class="{ active: shot.visual_mode === 'image' }"
                 @click="mode(false)"
               >
@@ -803,6 +807,11 @@ window.onbeforeunload = (e) => {
             <template v-if="shot.visual_mode === 'video'">
               <button v-if="!shot.animation" @click="shot.animation={action:'',beats:[]}">添加动作设计</button>
               <template v-else>
+                <label v-if="full">运动等级
+                  <select v-model="shot.animation.motion_level">
+                    <option v-for="(level,i) in ['ambient','subtle','action','performance','custom']" :key="level" :value="level">L{{ i }} · {{ level }}</option>
+                  </select>
+                </label>
                 <label>主要动作 · 时长由配音和转场决定</label><textarea v-model="shot.animation.action"/>
                 <div class="fields">
                   <div><label>情绪与表情</label><input v-model="shot.animation.expression"/></div>

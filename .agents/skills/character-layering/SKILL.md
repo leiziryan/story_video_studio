@@ -5,6 +5,10 @@ description: 将 story_video_studio 角色原画、分层重绘图或现成透�
 
 # 角色拆分与定位
 
+执行资产任务先读[标定与 prepare](references/prepare.md)和[本地角色工具](../../../animation_engine/tools/characters/README.md)。只执行授权的步骤，P1.3 不启动正式分镜。
+
+综合全部授权镜头的动作范围拆分一次。仅需微表演时按需分离眼皮、瞳孔和柔性末端，安静镜复用同一组部件。
+
 先读[角色接口](../../../animation_engine/references/p1.md#assets)和[P0 分层经验](../../../animation_engine/references/p0-lessons.md#parts)。保留原图与手工修订，不直接覆盖共享部件。
 
 - 独立透明 PNG 可直接标定，复用现有分层。完整原画先标记关节、遮挡和会露出的区域，再按需重绘分离部件。只有已有兼容的 See-through 分层结果时才考虑 [rig-parts 路线](../../../animation_engine/references/professional-skills.md)。不得默认启动外部模型。

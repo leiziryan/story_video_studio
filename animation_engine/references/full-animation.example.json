@@ -1,0 +1,50 @@
+{
+  "story": {
+    "visual_plan": {"strategy": "full_animation", "video_backend": "threejs"},
+    "shots": [
+      {
+        "id": "shot_001", "scene_id": "forest", "visual_mode": "video", "camera_motion": "none",
+        "image_prompt": "林间空地中央，小狐狸立在原地，尾尖微抬。",
+        "animation": {"motion_level": "ambient", "action": "保持站姿和固定构图，安静等待。"},
+        "continuity": {
+          "from_shot_id": null, "relation": "establishing",
+          "start_state": {"characters": [{"character_id": "fox", "pose": "站定，尾尖微抬"}]},
+          "end_state": {"characters": [{"character_id": "fox", "pose": "站定，尾尖微抬"}]}
+        },
+        "voice_events": [], "estimated_seconds": 1.2
+      },
+      {
+        "id": "shot_002", "scene_id": "forest", "visual_mode": "video", "camera_motion": "none",
+        "image_prompt": "同一片林间空地中央，小狐狸站定，尾尖微抬。",
+        "animation": {
+          "motion_level": "subtle", "action": "听见动静时尾巴抬高，停一会儿再放松。",
+          "beats": [{"event_id": "voice_002_001", "action": "尾巴抬高"}]
+        },
+        "continuity": {
+          "from_shot_id": "shot_001", "relation": "continuous_action",
+          "start_state": {"characters": [{"character_id": "fox", "pose": "站定，尾尖微抬"}]},
+          "end_state": {"characters": [{"character_id": "fox", "pose": "站定，尾巴回落"}]}
+        }
+      }
+    ]
+  },
+  "shots": [
+    {
+      "contract": 1, "id": "shot_001", "mode": "video", "scene": {"id": "forest", "version": 1},
+      "actors": [{"id": "kit", "character": {"id": "fox", "version": 2}, "position": [0, 0, 0], "scale": 1, "controls": {"tail.raise": 0.2}}]
+    },
+    {
+      "contract": 1, "id": "shot_002", "mode": "video", "scene": {"id": "forest", "version": 1},
+      "actors": [{"id": "kit", "character": {"id": "fox", "version": 2}, "position": [0, 0, 0], "scale": 1, "clip": "idle", "controls": {"tail.raise": 0.2}}],
+      "timeline": [
+        {"actor": "kit", "control": "tail.raise", "value": 0.8, "event": "voice_002_001", "edge": "start", "offsetSec": 0.125},
+        {"actor": "kit", "control": "tail.raise", "value": 0.2, "frame": 42}
+      ]
+    }
+  ],
+  "tasks": [
+    {"id": "shot_001", "mode": "video", "scene_id": "forest", "frames": 48, "fps": 24, "events": []},
+    {"id": "shot_002", "mode": "video", "scene_id": "forest", "frames": 60, "fps": 24,
+     "events": [{"id": "voice_002_001", "start_sec": 0.5, "end_sec": 1.6}]}
+  ]
+}

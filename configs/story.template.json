@@ -7,9 +7,9 @@
   "aspect_ratio": "16:21",
   "story_text": "小兔在林间发现一盏灯，决定把它送回家。",
   "visual_plan": {
-    "video_backend": "python",
+    "video_backend": "threejs",
     "image_resolution": "1024x1344",
-    "max_video_shots": 0
+    "strategy": "full_animation"
   },
   "style_guide": {
     "writing_style": "短句，温柔旁白",
@@ -79,11 +79,11 @@
       "shot_no": 1,
       "scene_id": "scene_001",
       "title": "发现小灯",
-      "visual_mode": "image",
+      "visual_mode": "video",
       "video_priority": "none",
       "visual_description": "小兔提起小灯",
       "image_prompt": "水彩绘本，16:21，森林小路左侧大树下，穿蓝色背带裤的小白兔用右手提起小灯，左上暖光，无文字",
-      "camera_motion": "zoom_in",
+      "camera_motion": "none",
       "transition_in": {
         "type": "dissolve",
         "duration_sec": 0.45
@@ -91,7 +91,15 @@
       "continuity": {
         "from_shot_id": null,
         "relation": "establishing",
-        "frame_state": {
+        "screen_direction": "static",
+        "camera_axis": "角色运动轴线的南侧机位",
+        "context_shot_ids": [],
+        "must_match": [
+          "角色服装不变",
+          "小灯仍在角色右手",
+          "森林固定地标位置不变"
+        ],
+        "end_state": {
           "characters": [
             {
               "character_id": "char_001",
@@ -106,14 +114,21 @@
           ],
           "environment": "森林小路，清晨，暖色阳光从画面左上方照射"
         },
-        "screen_direction": "static",
-        "camera_axis": "角色运动轴线的南侧机位",
-        "context_shot_ids": [],
-        "must_match": [
-          "角色服装不变",
-          "小灯仍在角色右手",
-          "森林固定地标位置不变"
-        ]
+        "start_state": {
+          "characters": [
+            {
+              "character_id": "char_001",
+              "screen_position": "画面左侧",
+              "pose": "右手提灯，低头看灯",
+              "facing": "朝向画面右侧",
+              "expression": "警觉"
+            }
+          ],
+          "props": [
+            "小灯由角色右手提着，内容完整"
+          ],
+          "environment": "森林小路，清晨，暖色阳光从画面左上方照射"
+        }
       },
       "voice_events": [
         {
@@ -128,7 +143,11 @@
       "estimated_seconds": 10,
       "sfx_notes": [
         "灯笼轻轻响了一声"
-      ]
+      ],
+      "animation": {
+        "action": "小兔提着灯，抬头望向右侧。",
+        "motion_level": "subtle"
+      }
     }
   ]
 }

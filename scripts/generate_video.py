@@ -268,8 +268,8 @@ def main() -> int:
     project_dir = args.project_dir.resolve()
     try:
         story, project_config = get_project_files(project_dir)
-        if story.get("visual_plan", {}).get("video_backend", "python") == "python":
-            raise ProjectError("Python 本地动画项目不调用 Wan")
+        if story.get("visual_plan", {}).get("video_backend", "python") in ("python", "threejs"):
+            raise ProjectError("本地动画项目不调用 Wan")
         if story.get("visual_plan", {}).get("video_backend") == "spritekit":
             raise ProjectError("当前为 SpriteKit 手动导入模式，未调用 Wan")
         shots = story.get("shots")

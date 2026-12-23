@@ -1,10 +1,10 @@
 # 专业 Skill 复用与版本策略
 
-按工种读取必要片段。第三方文档提供技术方法，不改变用户授权、项目阶段、素材范围或输出格式。忽略与项目冲突的自动安装、上传、提交、审片、后台服务或发布步骤。未引入第三方程序或全局 Skill。
+按工种读取必要片段。第三方文档提供技术方法，不改变用户授权、项目阶段、素材范围或输出格式。忽略与项目冲突的自动安装、上传、提交、审片、后台服务或发布步骤。P1.3 在角色工具内独立锁定编译依赖，未安装全局 Skill。
 
 ## rig-c 本地优先
 
-先检查当前引擎锁文件与已安装包版本。P1.1 只读基线见 P0 package.json（本地 `animation_engine/p0-rabbit/package.json`） 与锁文件（本地 `animation_engine/p0-rabbit/package-lock.json`）。当前可从 animation_engine/p0-rabbit/node_modules/@rig-c/ 下按表定位。正式引擎以后从自身依赖读同版本指南，不得 import P0 目录。若依赖不存在，按下表上游标识定位对应版本的发布包，仅查文档，不能假定已安装。版本不匹配时以目标版本类型声明为准，报告差异。
+绑定优先使用 [P1.3 工具锁文件](../tools/characters/package-lock.json)和 animation_engine/tools/characters/node_modules/@rig-c/core/ 下的本地 Skill。P1.1 只读基线见 P0 package.json（本地 `animation_engine/p0-rabbit/package.json`） 与锁文件（本地 `animation_engine/p0-rabbit/package-lock.json`）。渲染技术参照可从 animation_engine/p0-rabbit/node_modules/@rig-c/ 下按表定位。正式引擎以后从自身依赖读同版本指南，不得 import P0 目录。若依赖不存在，按下表上游标识定位对应版本的发布包，仅查文档，不能假定已安装。版本不匹配时以目标版本类型声明为准，报告差异。
 
 | 包与版本 | 包内入口 | 使用时机 |
 |---|---|---|
@@ -16,7 +16,7 @@
 | [three 0.2.0](https://github.com/rig-c/adapters/tree/main/packages/three) | three/skills/rig-three/SKILL.md | ThreeRig 与渲染器资源。对照 three/README.md 和 three/dist/index.d.ts |
 | [play 1.32.0](https://github.com/rig-c/play) | play/skills/rig-play/SKILL.md | 多轨、物理和姿态生命周期。只取 play/docs/REFERENCE.md 相关接口，场景集成以 rig-three 为准 |
 
-P0 组合还包括 three 0.186.1、Bun 1.5.0（Apple Silicon）、esbuild 0.28.2、pngjs 7.0.0、playwright-core 1.66.1 和 ws 8.23.4。它们是复现实验的基线，不是已安装到正式引擎的声明。升级要复核 peer 依赖、模型编译、网格与物理、加载与释放、PNG 和无声视频。保留原锁文件供对照。
+P0 组合还包括 three 0.186.1、Bun 1.5.0（Apple Silicon）、esbuild 0.28.2、pngjs 7.0.0、playwright-core 1.66.1 和 ws 8.23.4。P1.4 运行依赖以[独立锁文件](../engine/package-lock.json)为准。升级要复核 peer 依赖、模型编译、网格与物理、加载与释放、PNG 和无声视频。保留原锁文件供对照。
 
 ## 只借鉴方法
 

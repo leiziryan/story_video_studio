@@ -1,4 +1,4 @@
-"""P1.1 reference bundle only. No project assets, production CLI or renderer."""
+"""P1 reference bundle only. No project assets, production CLI or renderer."""
 
 import json
 import math
@@ -44,6 +44,17 @@ def check_example(data):
     shots = index(data["shots"])
     if tasks.keys() != shots.keys():
         raise ValueError("task ids")
+    if "story" in data:
+        intents = index(data["story"]["shots"])
+        if list(intents) != list(shots):
+            raise ValueError("story sequence")
+        for sid, intent in intents.items():
+            if intent["scene_id"] != tasks[sid]["scene_id"]:
+                raise ValueError("story scene")
+            events = index(tasks[sid]["events"])
+            for beat in intent["animation"].get("beats", []):
+                if beat["event_id"] not in events:
+                    raise ValueError("story event")
     frames = {}
     for sid, shot in shots.items():
         task = tasks[sid]
@@ -136,3 +147,64 @@ class ContractTests(unittest.TestCase):
                 self.validator.validate(data)
                 with self.assertRaisesRegex(ValueError, reason):
                     check_example(data)
+
+
+class FullAnimationTests(unittest.TestCase):
+    def setUp(self):
+        self.data = {**read("example.json"), **read("full-animation.example.json")}
+        self.validator = Draft202012Validator(read("asset-contract.schema.json"))
+
+    def test_hold_and_response_share_assets(self):
+        self.validator.validate(self.data)
+        self.assertEqual(check_example(self.data), {"shot_001": [], "shot_002": [15, 42]})
+        first, second = self.data["story"]["shots"]
+        self.assertEqual(first["continuity"]["start_state"], first["continuity"]["end_state"])
+        self.assertEqual(first["continuity"]["end_state"], second["continuity"]["start_state"])
+        self.assertEqual(self.data["tasks"][0]["frames"], 48)
+
+    def test_levels_without_quotas(self):
+        for level in ("ambient", "subtle", "action", "performance", "custom"):
+            with self.subTest(level=level):
+                self.data["story"]["shots"][1]["animation"]["motion_level"] = level
+                self.validator.validate(self.data)
+
+    def test_incompatible_fields(self):
+        for path, value in [
+            (("story", "visual_plan", "max_video_shots"), 2),
+            (("story", "visual_plan", "strategy"), "hybrid_image_video"),
+            (("story", "visual_plan", "video_backend"), "python"),
+            (("story", "shots", 0, "visual_mode"), "image"),
+            (("story", "shots", 0, "camera_motion"), "zoom_in"),
+            (("story", "shots", 0, "continuity", "frame_state"), {}),
+            (("story", "shots", 0, "animation", "motion_level"), "static"),
+            (("story", "shots", 0, "animation", "action"), " "),
+            (("shots", 0, "mode"), "image"),
+            (("tasks", 0, "mode"), "image"),
+        ]:
+            with self.subTest(path=path):
+                data = deepcopy(self.data)
+                obj = data
+                for key in path[:-1]:
+                    obj = obj[key]
+                obj[path[-1]] = value
+                with self.assertRaises(ValidationError):
+                    self.validator.validate(data)
+
+    def test_missing_intent(self):
+        for group, key in (("continuity", "start_state"), ("continuity", "end_state"),
+                           ("animation", "motion_level")):
+            with self.subTest(key=key):
+                data = deepcopy(self.data)
+                del data["story"]["shots"][0][group][key]
+                with self.assertRaises(ValidationError):
+                    self.validator.validate(data)
+
+    def test_story_task_mismatch(self):
+        shots = self.data["story"]["shots"]
+        shots.reverse()
+        with self.assertRaisesRegex(ValueError, "story sequence"):
+            check_example(self.data)
+        shots.reverse()
+        shots[1]["animation"]["beats"][0]["event_id"] = "voice_001_001"
+        with self.assertRaisesRegex(ValueError, "story event"):
+            check_example(self.data)

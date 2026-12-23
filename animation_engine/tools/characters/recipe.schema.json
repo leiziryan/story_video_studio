@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type":"object","additionalProperties":false,
+  "required":["contract","asset","canvas","origin","pixelsPerUnit","parts"],
+  "properties":{
+    "contract":{"const":1},
+    "asset":{"$ref":"studio#/$defs/ref"},
+    "canvas":{"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"studio#/$defs/pixels"}},
+    "origin":{"$ref":"studio#/$defs/xy"},
+    "pixelsPerUnit":{"$ref":"studio#/$defs/positive"},
+    "sources":{"type":"array","uniqueItems":true,"items":{"type":"string","pattern":"^[A-Za-z0-9_-]+\\.(png|txt|json)$"}},
+    "depthMaps":{"type":"array","uniqueItems":true,"items":{"type":"string","pattern":"^[A-Za-z0-9_-]+\\.png$"}},
+    "native":{"type":"boolean"},
+    "bones":{"$ref":"studio#/$defs/mapping"},
+    "controls":{"$ref":"studio#/$defs/mapping"},
+    "clips":{"$ref":"studio#/$defs/mapping"},
+    "parts":{"type":"array","minItems":1,"items":{
+      "type":"object","additionalProperties":false,
+      "required":["id","source","position","pivot","parent","drawOrder","kind"],
+      "properties":{
+        "id":{"$ref":"studio#/$defs/id"},
+        "source":{"type":"string","pattern":"^[A-Za-z0-9_-]+\\.png$"},
+        "crop":{"$ref":"studio#/$defs/part/properties/crop"},
+        "position":{"$ref":"studio#/$defs/xy","items":{"type":"integer"}},
+        "pivot":{"$ref":"studio#/$defs/xy"},
+        "parent":{"$ref":"studio#/$defs/part/properties/parent"},
+        "drawOrder":{"type":"integer"},
+        "kind":{"$ref":"studio#/$defs/part/properties/kind"},
+        "trim":{"type":"boolean"},
+        "tip":{"$ref":"studio#/$defs/xy"},
+        "physics":{
+          "type":"object","additionalProperties":false,
+          "required":["strength","damping","inertia"],
+          "properties":{
+            "strength":{"$ref":"studio#/$defs/positive"},
+            "damping":{"type":"number","minimum":0,"maximum":1},
+            "inertia":{"type":"number","minimum":0,"maximum":1}
+          }
+        }
+      }
+    }}
+  }
+}

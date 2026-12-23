@@ -321,7 +321,7 @@ def open_project(name: str):
         "files": inventory(path),
         "sources": [
             p.parent.name
-            for p in (path / "animation/shots").glob("*/render.py")
+            for p in (path / "animation/shots").glob("*/shot.json" if data["story"].get("visual_plan", {}).get("video_backend") == "threejs" else "*/render.py")
             if p.is_file()
         ],
         "tasks": [
@@ -634,7 +634,7 @@ async def start(name: str, action: str, payload: dict):
     ):
         raise HTTPException(422, "任务或分镜 ID 无效")
     if action == "visual-render" and payload.get("trusted") is not True:
-        raise HTTPException(400, "仅运行可信项目中的 Python 分镜源码")
+        raise HTTPException(400, "仅运行可信项目中的 分镜源码及扩展")
     request = None
     if action == "tts-lab":
         try:

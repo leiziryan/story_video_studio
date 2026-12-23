@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import render
+import threejs_backend
 from common import ProjectError, get_project_files, load_json, require_tool
 from subtitle_builder import build_srt
 from validate import validate_story_continuity
@@ -38,7 +39,10 @@ def save(path, data):
 
 def snapshot(root, sid):
     dest = root / "history" / sid / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    three = load_json(root / "story.json").get("visual_plan", {}).get("video_backend") == "threejs"
+    extra = threejs_backend.references(root, sid) if three else []
     for rel in (
+        *extra,
         "animation/shared",
         f"animation/shots/{sid}",
         "animation/requirements.txt",
@@ -108,23 +112,27 @@ def merge_effects(root, config, task, manifest):
 
 def produce(root, task, task_path, tmp, config):
     sid = task["shot"]["id"]
-    entry = root / "animation/shots" / sid / "render.py"
+    three = task.get("video_backend") == "threejs"
+    entry = root / "animation/shots" / sid / ("shot.json" if three else "render.py")
     if not entry.is_file():
         raise ProjectError(f"请先由 Codex 编写 {entry}")
     dest = root / task["output"]
     if dest.exists():
         snapshot(root, sid)
     staged = tmp / dest.name
-    env = os.environ.copy()
-    env["PYTHONPATH"] = os.pathsep.join(
-        [str(Path(__file__).resolve().parent), str(root / "animation")]
-    )
-    subprocess.run(
-        [sys.executable, str(entry), "--task", str(task_path), "--output", str(staged)],
-        check=True,
-        env=env,
-        cwd=root,
-    )
+    if three:
+        threejs_backend.render_shot(root, task, entry, staged, save)
+    else:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = os.pathsep.join(
+            [str(Path(__file__).resolve().parent), str(root / "animation")]
+        )
+        subprocess.run(
+            [sys.executable, str(entry), "--task", str(task_path), "--output", str(staged)],
+            check=True,
+            env=env,
+            cwd=root,
+        )
     check_media(staged, task)
     manifest = tmp / "effects.json"
     if manifest.exists():

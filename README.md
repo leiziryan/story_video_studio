@@ -1,4 +1,8 @@
-# 水彩绘本故事视频 · Python 手动生产
+# 水彩绘本故事视频 · 手动生产
+
+新故事默认 visual_plan.video_backend=threejs、strategy=full_animation，省略 max_video_shots，不询问动画数。每镜 video、camera_motion=none，写 start_state、end_state 和 animation.action、animation.motion_level（ambient、subtle、action、performance、custom 五选一）。仅旧项目或明确选择 Python 混合模式时适用下文静态图、配额及后期运镜规则，混合模式缺 N 时询问用户。
+
+新项目先按[引擎指南](animation_engine/engine/README.md)安装两组 Node 依赖并准备 Chromium。按[视觉规范](prompts/visual_generation_prompt.md)准备 shot.json。继续使用 scripts/visuals.py 的 prepare、backup、render、preview。旧 Python 项目无需安装引擎。下文混合示例适用于旧流程。
 
 可以使用[本地工作台](web/README.md)或下列 CLI 分阶段制作。两者共用 Python 脚本。首次启动运行 `bash web/start.sh --setup`，日常运行 `bash web/start.sh`，使用常驻配音时另开终端运行 `bash yovoice/start.sh`。默认展示 projects/demo 的 17 镜故事，包含 1 个动画镜头和 16 个静态镜头。示例提供故事、配置和参考声音，未预制分镜源码或成片。
 
@@ -14,11 +18,11 @@
 
 ### 2. 批量制作全部分镜
 
-在本地生成配音并试听满意后，再发出制作请求。制作时优先复用已有背景，新背景优先用 AI 生成无角色水彩绘本图片，保存在 `assets/backgrounds/`。同场景的静态镜和动画共用背景，Python 负责角色、动作和动态效果。
+在本地生成配音并试听满意后，再发出制作请求。制作时优先复用已有背景，新背景优先用 AI 生成无角色水彩绘本图片，保存在 `assets/backgrounds/`。同场景复用背景，角色和动作由所选后端渲染。
 
 > 按照 `moon_story` 的故事和实际配音时间线，制作全部静态图和动画分镜，生成并配置音效，为每个镜头输出带配音、音效和字幕的预览。保留可重跑的源码，先不要合成全片。
 
-批量制作或重做全部分镜时，Codex 会先在对话中展示各场景背景图和所有出镜角色的 Python 实绘样图，然后暂停。你可以提出修改，或回复“背景和角色都确认，继续制作”。确认后才会制作正式分镜、音效和单镜预览。单镜和局部返工沿用原流程。
+批量制作或重做全部分镜时，Codex 会先在对话中展示各场景背景图和所有出镜角色的正式模型样图或旧 Python 实绘样图，然后暂停。你可以提出修改，或回复“背景和角色都确认，继续制作”。确认后才会制作正式分镜、音效和单镜预览。单镜和局部返工沿用原流程。
 
 ### 3. 检查动画分镜（可选）
 

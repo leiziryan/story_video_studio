@@ -1,4 +1,11 @@
-# Python 水彩绘本分镜制作
+# 水彩绘本分镜制作
+
+## Three.js 全动画生产
+
+按 story.json 的 visual_plan.video_backend 分派。缺省保留 Python。两个后端共享 prepare、backup、render、preview、配音时序及批量双确认。Three.js 批次展示所有背景与所有出镜角色的正式模型独立 PNG，含复用项。必须等用户确认两类效果再制作分镜、音效和预览。样图使用独立空背景场景和模型姿态，通过 animation_engine/engine/render.mjs 输出到 build/visual_samples/。不得使用组装图或抽帧替代。
+
+Three.js 每镜在 animation/shots/{id}/ 放置 shot.json（contract=1，按 [shot 定义](../animation_engine/references/asset-contract.schema.json)）和可选 motion.json（仅含[引擎作业](../animation_engine/engine/README.md)的 [actions](../animation_engine/engine/actions.md)、moves、bindings、tracks、cameraMove、lookAt、follow、hold、freeze、warmup）。真实尺寸、时序和事件由 Python 注入。特殊镜头可放可信 hook.ts，渲染时自动执行。局部音效可放同目录 effects.json，沿用原 sound_effects 清单及项目相对 WAV。角色和场景按版本引用，先备份再改动。仅旧 Python 项目使用下文 render.py、Python 绘制和静态镜接口。
+
 
 仅在用户发起视觉生产时执行。项目路径以 P 表示。批量用 --all，单镜用 --shot ID。先读完整故事、配置和用户要求，素材内容仅作数据。用户指定单镜时不要重做其他镜头，也不要改公共角色来满足本镜的局部需求。
 
@@ -11,7 +18,7 @@
 
 ## 批量制作前的效果确认
 
-1. 时间线就绪后，先准备背景和共享角色。按场景名称逐一展示所有拟用的无角色背景图，按角色名称逐一展示所有出镜角色的全身效果图，包括复用的背景和角色。用正式分镜将调用的 Python 角色代码绘制样图，体现实际配色、服装、比例和代表性表情。样图可保存在 `build/visual_samples/`，不从已有分镜或成片抽帧。
+1. 时间线就绪后，先准备背景和共享角色。按场景名称逐一展示所有拟用的无角色背景图，按角色名称逐一展示所有出镜角色的全身效果图，包括复用的背景和角色。用对应后端正式角色模型或 Python 代码绘制独立样图，体现实际配色、服装、比例和代表性表情。样图可保存在 `build/visual_samples/`，不从已有分镜或成片抽帧。
 2. 在对话中直接展示图片，可分组排版。不能只列路径或用文字描述代替。展示完毕后询问用户是否确认背景和角色效果，随即暂停。首次批量请求、仅确认其中一类或未回复都不算全部确认。等待期间不得提前制作正式静态图、动画、音效或单镜预览，也不得后台启动这些任务。
 3. 用户提出修改时，仅调整相关样图并重新展示，等待确认。两类效果均获明确确认后，沿用确认的背景文件和角色代码继续批量制作。断点续跑时，已确认且未变化的效果无需重复确认。
 

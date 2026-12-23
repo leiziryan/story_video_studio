@@ -4,10 +4,10 @@
 
 涉及 Three.js 2.5D 工程开发、计划回溯或上下文恢复时，先读 [THREEJS_PLAN.md](THREEJS_PLAN.md) 核对阶段、已验收项和用户本次范围。完成开发子阶段后同步更新计划中的恢复位置与验证记录。
 
-- 故事创作遵循 prompts/story_generation_prompt.md。用户决定动画数 N，缺少时策划阶段确认。只交付 story.json。
-- 用户自行配音、试听、改词和重做 TTS，无需审批。用户明确发起视觉生产后，按 prompts/visual_generation_prompt.md 制作全部或指定分镜，包括静态画面、Python 动画、局部音效、配置及单镜字幕预览。自然语言返工仅限指定镜头，先备份。禁止自动启动正式合成。
-- 批量制作或重做全部分镜时，先在对话中展示本次采用的全部背景图和所有出镜角色的 Python 实绘效果图，包含复用素材。展示后暂停，等用户明确确认两类效果后再制作分镜、音效及单镜预览。若用户要求调整，展示修订效果并再次等待确认。单镜及局部返工沿用原流程。
-- 视觉生产时先复用已有合适背景。需要新背景时优先用 AI 生成无角色水彩绘本图片，同场景静态镜和动画共用。角色、动作和动态效果由 Python 绘制。用户另有指定时按用户要求执行。
+- 新故事默认 visual_plan.video_backend=threejs、strategy=full_animation，省略 max_video_shots，不询问动画数。每镜 video、camera_motion=none，写 start_state、end_state 和 animation.action、animation.motion_level（ambient、subtle、action、performance、custom 五选一）。仅旧项目或明确选择 Python 混合模式时适用下文静态图、配额及后期运镜规则，混合模式缺 N 时询问用户。 遵循 prompts/story_generation_prompt.md，只交付 story.json。
+- 用户自行配音、试听、改词和重做 TTS，无需审批。用户明确发起视觉生产后，按 prompts/visual_generation_prompt.md 制作全部或指定分镜，包括Three.js 全动画或旧 Python 静态画面与动画、局部音效、配置及单镜字幕预览。自然语言返工仅限指定镜头，先备份。禁止自动启动正式合成。
+- 批量制作或重做全部分镜时，先在对话中展示本次采用的全部背景图和所有出镜角色的 正式后端独立渲染效果图（Three.js 用模型 PNG，Python 用实绘图），包含复用素材。展示后暂停，等用户明确确认两类效果后再制作分镜、音效及单镜预览。若用户要求调整，展示修订效果并再次等待确认。单镜及局部返工沿用原流程。
+- 视觉生产时先复用已有合适背景。需要新背景时优先用 AI 生成无角色水彩绘本图片，同场景静态镜和动画共用。新项目使用 Three.js 角色与分层场景，旧 Python 流程保留。用户另有指定时按用户要求执行。
 - 正式校验、全片字幕、混音和合成由用户手动控制。成片只允许检查退出状态、非空和 ffprobe 精简元数据。未经明确要求禁止播放、抽帧、试听或送审。分镜生成后默认仅做技术检查，明确要求视觉分析时遵循下文。
 - 参考 README.md 的命令和目录。项目密钥不输出、不备份，不上传私人素材。禁止未经授权的收费服务。
 
