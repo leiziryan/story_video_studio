@@ -257,33 +257,6 @@ class WorkbenchTest(unittest.TestCase):
         ref.symlink_to("../../assets/reference/voice_narrator.wav")
         self.task("preview", shot=sid)
         self.assertTrue(ref.is_symlink())
-        self.assertFalse((self.path / "build/review").exists())
-        self.task("review")
-        self.assertTrue(
-            any(
-                "捧灯" in x["labels"]
-                for x in studio.read(
-                    self.path / "build/review" / sid / "review_manifest.json"
-                )["samples"]
-            )
-        )
-        self.task("review", shot=sid, detail=True)
-        self.task("review", shot=sid, start=0.2, end=0.9, fps=10)
-        result = self.client.get(self.url).json()["shot_info"][sid]["review"]
-        self.assertEqual(result["mode"], "local")
-        self.assertEqual(
-            self.client.get("/api/media/test/" + result["pages"][0]).status_code, 200
-        )
-        for opts in [
-            {"start": 0.2, "end": 0.9},
-            {"shot": sid, "fps": 50, "start": 0, "end": 1},
-        ]:
-            self.assertEqual(
-                self.client.post(
-                    "/api/run/test/review", json={"revision": self.rev, **opts}
-                ).status_code,
-                422,
-            )
         self.task("backup", shot=sid)
         info = self.client.get(self.url).json()
         self.assertEqual(info["sources"], [sid])
@@ -549,7 +522,6 @@ test "$mode" = speaker && (test "$seed" = 73 || test "$seed" = 42) && cp "$ref" 
             "visual-render": f"animation/shots/{sid}/render.py",
             "preview": f"build/previews/{sid}.mp4",
             "backup": f"animation/shots/{sid}/nested/file.py",
-            "review": f"build/review/{sid}",
             "subtitles": self.data["config"]["subtitles"].get("output_srt", "build/subtitles.srt"),
             "validate": f"assets/voice_events/{eid}.wav",
             "render": self.data["config"].get("output", "build/final.mp4"),

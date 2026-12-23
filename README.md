@@ -26,7 +26,7 @@
 
 > 检查 `moon_story` 项目中 `shot_003` 的动作自然度，只分析第 2.5～4.5 秒小兔子拾取种子的动作。指出不自然的地方和对应时间，先不要修改。
 
-只有你明确要求时，Codex 才会抽样分析指定范围的画面。工作台生成本地拼图不会触发 AI 审看。
+先自行观看预览。发现问题时，直接告诉 Codex 哪一镜、哪里不对，以及希望检查还是修改。
 
 ### 4. 单分镜返工（按需）
 
@@ -106,8 +106,7 @@ projects/moon_story/
 │   ├── shared/                     跨镜头复用的角色、动作和场景代码
 │   ├── shots/shot_003/
 │   │   ├── render.py               本镜 Python 渲染入口
-│   │   ├── rendered_timing.json    上次渲染使用的配音节奏和时长
-│   │   └── keyframes.json          动作关键点，供抽样检查使用
+│   │   └── rendered_timing.json    上次渲染使用的配音节奏和时长
 │   ├── sfx/                        音效生成源码
 │   └── requirements.txt            项目专用依赖版本
 ├── assets/
@@ -125,7 +124,6 @@ projects/moon_story/
     ├── voice_timeline.json         实测语音起止时间和分镜时长
     ├── visual_tasks/               每镜 JSON 任务
     ├── previews/shot_003.mp4       带配音、音效和字幕的单镜预览
-    ├── review/shot_003/            按需生成的抽样拼图和清单
     ├── shots/                      合成阶段的中间视频
     ├── subtitles.srt               全片字幕
     └── final.mp4                   最终成片
@@ -133,7 +131,7 @@ projects/moon_story/
 
 **日常看预览**打开 `build/previews/`，正式合成使用 `assets/` 中的独立素材。需要返工时先备份，再修改 `animation/shots/<分镜 ID>/` 下的源码。
 
-**保留与清理**请保留两个项目 JSON、`animation/`、`assets/` 和 `history/`。仓库根目录的 `.workbench/<项目名>/` 保存工作台的配置版本，恢复配置不会回滚媒体。预览、抽样拼图和合成中间片可以重新生成。不要整目录删除 `build/`，其中还存有配音时间线、缓存和成片。
+**保留与清理**请保留两个项目 JSON、`animation/`、`assets/` 和 `history/`。仓库根目录的 `.workbench/<项目名>/` 保存工作台的配置版本，恢复配置不会回滚媒体。预览和合成中间片可以重新生成。不要整目录删除 `build/`，其中还存有配音时间线、缓存和成片。
 
 ## 4. 导出每条语音事件的 TTS 文本
 
@@ -574,18 +572,3 @@ python -m unittest discover -s tests -v
 ```
 
 模拟测试不等同于真实模型推理。真实音色稳定性、情绪表现和 CLI / serve 音质一致性，仍需在安装 IndexTTS 2.5 Q8 的 YoVoice 环境中试听验证。
-
-
-## 可选的分镜抽样
-
-在虚拟环境中用 `python -m pip install -r requirements.txt` 安装含 Pillow 的依赖。以下命令各自独立，仅读取正式动画分镜，生成本地拼图，不调用 AI。
-
-```bash
-python scripts/review_shots.py "$P" --all
-python scripts/review_shots.py "$P" --shot shot_003 --detail
-python scripts/review_shots.py "$P" --shot shot_003 --start 2.5 --end 4.5 --fps 10
-```
-
-常规模式按时长 ≤3、≤5、≤8、≤12、≤18、≤24 秒分别取 6、9、12、18、27、36 帧，更长时每秒约 1.5 帧。详查每秒 4 帧。局部加密使用镜内秒数 [start, end)，默认 10 fps，可选 8–12 fps。统一叠加范围内的动作节点与配音起止点，按实际帧号去重。缺少动作标记时仍可抽样，详见[动作关键点](prompts/visual_generation_prompt.md)。
-
-每镜最近一次清单位于 build/review/<id>/review_manifest.json，pages 列出时间正序拼图，samples 保留从零开始的帧号、时间和完整标签。每页最多九格。视频指纹、采样参数与节点相同则复用缓存。用户自行审看最终成片。

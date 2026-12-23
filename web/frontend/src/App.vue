@@ -7,7 +7,6 @@ import ServeStatus from "./ServeStatus.vue";
 import VoiceBalance from "./VoiceBalance.vue";
 import TtsLab from "./TtsLab.vue";
 import Fields from "./Fields.vue";
-import ReviewSheets from "./ReviewSheets.vue";
 
 const tabs = [
   "故事策划",
@@ -770,9 +769,6 @@ window.onbeforeunload = (e) => {
             <button :disabled="busy" @click="refresh">重新扫描</button>
           </div>
           <small>返工直接告诉 Codex 项目名、镜头 ID 和修改要求。修改后重新扫描。</small>
-          <ReviewSheets v-if="shot.visual_mode==='video'" :key="name+'/'+shot.id"
-            :disabled="locked || !asset(shot.id,'videos')" :result="shotInfo[shot.id]?.review"
-            :media="media" @generate="run('review',shot.id,$event)" />
           <details v-if="Object.keys(shotInfo[shot.id]?.backups || {}).length"><summary>分镜备份与旧版预览</summary>
             <div v-for="(playable,v) in shotInfo[shot.id].backups" :key="v">
               <small>history/{{ shot.id }}/{{ v }}/</small>
@@ -952,7 +948,7 @@ window.onbeforeunload = (e) => {
         <p>已生成 {{ s.shots.filter(x=>hasPreview(x.id)).length }} / {{ s.shots.length }} 镜预览。扫描只检查文件是否存在。</p>
         <div v-for="(x,i) in s.shots" :key="x.id" class="panel">
           <div class="line wrap"><b>{{ x.id }} · {{ x.title }}</b>
-            <button class="link" @click="editShot(Number(i))">{{ shotInfo[x.id]?.review ? '查看拼图' : hasPreview(x.id) ? '查看预览' : '编辑分镜' }}</button>
+            <button class="link" @click="editShot(Number(i))">{{ hasPreview(x.id) ? '查看预览' : '编辑分镜' }}</button>
           </div>
           <small>配音 {{ voiceStatus(x.id) }}　任务 {{ tasks.includes(x.id) ? '✓' : '—' }}　源码 {{ sources.includes(x.id) ? '✓' : '—' }}　
             {{ x.visual_mode === 'video' ? '动画' : '图片' }} {{ asset(x.id,x.visual_mode==='video'?'videos':'images') ? '✓' : '—' }}</small>
@@ -989,11 +985,6 @@ window.onbeforeunload = (e) => {
             <button v-for="[action,label] in step.buttons" :key="action" :class="{primary:action==='render'}"
               :disabled="locked || (action==='visual-render' && !sources.length)" @click="run(action)">{{ label }}</button>
           </div>
-        </div>
-        <div class="stage">
-          <h3>可选 · 本地抽样</h3>
-          <p>按时长抽取全部动画分镜，合并动作关键点。完成后在分镜编辑页查看。不会调用 AI 或读取成片。</p>
-          <button :disabled="locked || !videos.length" @click="run('review')">生成全部动画拼图</button>
         </div>
         <pre>{{ log || "等待运行任务" }}</pre>
         <video

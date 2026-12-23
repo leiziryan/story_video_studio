@@ -13,7 +13,6 @@ from pathlib import Path
 
 import render
 from common import ProjectError, get_project_files, load_json, require_tool
-from review_shots import keyframes
 from subtitle_builder import build_srt
 from validate import validate_story_continuity
 from visual_tasks import (
@@ -127,12 +126,6 @@ def produce(root, task, task_path, tmp, config):
         cwd=root,
     )
     check_media(staged, task)
-    markers = tmp / "keyframes.json"
-    points = (
-        keyframes(load_json(markers), task["frames"] / task["fps"])
-        if markers.exists()
-        else []
-    )
     manifest = tmp / "effects.json"
     if manifest.exists():
         import copy
@@ -148,7 +141,6 @@ def produce(root, task, task_path, tmp, config):
     dest.parent.mkdir(parents=True, exist_ok=True)
     staged.replace(dest)
     save(entry.parent / "rendered_timing.json", timing_record(task))
-    save(entry.parent / "keyframes.json", {"keyframes": points})
     print("已生成", dest)
 
 
