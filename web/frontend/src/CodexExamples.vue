@@ -10,19 +10,14 @@ const props = defineProps<{
 const examples = computed(() => {
   const { project, story, shot } = props;
   const target = `项目「${project}」的 ${shot.id}`;
-  const animated = shot.visual_mode === "video";
   const style = story.style_guide?.visual_style || "水彩绘本";
-  const full = story.visual_plan?.video_backend === "threejs";
-  const count = story.visual_plan?.max_video_shots ??
-    story.shots.filter((s) => s.visual_mode === "video").length;
   const focus = shot.animation?.action || shot.visual_description || shot.title || "角色动作";
   return [
-    ["创作故事", `为项目「${project}」创作一个适合${story.target_audience || "5～8 岁儿童"}的故事，画风为${style}，约 ${story.target_duration_sec || 90} 秒，${full ? "采用 Three.js 全动画" : "安排 " + count + " 个动画分镜"}。只交付 story.json。`],
-    ["批量制作全部分镜", `按照项目「${project}」的故事和实际配音时间线，制作全部${full ? "" : "静态图和"}动画分镜，生成并配置音效，为每个镜头输出带配音、音效和字幕的预览。保留可重跑的源码，先不要合成全片。`],
-    [animated ? "检查动画分镜" : "检查静态分镜", animated
-      ? `检查${target} 的动作自然度，重点分析「${focus}」。指出不自然的地方和对应时间，先不要修改。`
-      : `检查${target} 的静态画面，核对角色姿态、表情和道具是否符合故事，指出问题，先不要修改。`],
-    ["单分镜返工", `只返工${target}。${animated ? "调整动作节奏，让重心变化和停顿更自然，同步调整动作音效" : "调整角色姿态和视线，让情绪更贴合情节"}，保持角色造型、背景、配音和镜头总时长不变。先备份旧版，改完更新本镜预览。`],
+    ["创作故事", `为项目「${project}」创作一个适合${story.target_audience || "5～8 岁儿童"}的故事，画风为${style}，约 ${story.target_duration_sec || 90} 秒，采用 Three.js 全动画，简单镜头可保持姿态或只做一个微动作。只交付 story.json。`],
+    ["批量制作全部分镜", `按照项目「${project}」的故事和实际配音时间线，制作全部动画分镜，生成并配置音效，为每个镜头输出带配音、音效和字幕的预览。保留可重跑的源码，先不要合成全片。`],
+    ["检查动画分镜", `检查${target} 的动作自然度，重点分析「${focus}」。指出不自然的地方和对应时间，先不要修改。`
+    ],
+    ["单分镜返工", `只返工${target}。调整动作节奏，让重心变化和停顿更自然，同步调整动作音效，保持角色造型、背景、配音和镜头总时长不变。先备份旧版，改完更新本镜预览。`],
   ];
 });
 const drafts = ref<string[]>([]);

@@ -24,14 +24,6 @@
     "default_duration_sec": 0.55,
     "by_shot": {}
   },
-  "animation": {
-    "engine": "opencv",
-    "default_motion": "zoom_in",
-    "zoom_factor": 1.08,
-    "easing": "smootherstep",
-    "oversample": 2,
-    "interpolation": "cubic"
-  },
   "subtitles": {
     "enabled": true,
     "burn_in": true,

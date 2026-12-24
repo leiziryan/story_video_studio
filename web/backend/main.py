@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROJECTS = ROOT / "projects"
 HISTORY = ROOT / ".workbench"
 sys.path.insert(0, str(ROOT / "scripts"))
-from common import ProjectError, find_image, find_voice
+from common import ProjectError, find_voice
 from visual_tasks import check_story
 from voice_timeline import read_voice_timeline, voice_signature
 from validate import validate_story_continuity
@@ -183,7 +183,7 @@ def errors(data):
             if v["type"] == "character" and v.get("character_id") not in chars:
                 result.append(f"{v['id']} 未关联有效角色")
         for shot in shots:
-            for state in ("start_state", "end_state", "frame_state"):
+            for state in ("start_state", "end_state"):
                 for actor in (
                     shot.get("continuity", {}).get(state, {}).get("characters", [])
                 ):
@@ -321,7 +321,7 @@ def open_project(name: str):
         "files": inventory(path),
         "sources": [
             p.parent.name
-            for p in (path / "animation/shots").glob("*/shot.json" if data["story"].get("visual_plan", {}).get("video_backend") == "threejs" else "*/render.py")
+            for p in (path / "animation/shots").glob("*/shot.json")
             if p.is_file()
         ],
         "tasks": [
@@ -375,7 +375,6 @@ async def save(name: str, payload: dict):
         "animation/shots",
         "animation/shared",
         "animation/sfx",
-        "assets/images",
         "assets/videos",
         "assets/reference",
         "assets/voice",
@@ -569,24 +568,21 @@ def check_task_paths(path, data, action, selected):
                 check(effect["file"])
 
     if action in ("backup", "visual-render"):
-        check("animation/shared", tree=True)
+        for folder in ("animation/shared","animation/scenes","animation/characters","assets/scenes","assets/characters"):
+            check(folder, tree=True)
         check("animation/sfx", tree=True)
-        check("animation/requirements.txt")
     if action == "visual-render":
-        # Trusted Python shot scripts can choose their own background and SFX names.
         check("assets/backgrounds", tree=True)
         check("assets/sfx", tree=True)
 
     for shot in shots:
         sid = shot["id"]
-        video = shot["visual_mode"] == "video"
         source = f"animation/shots/{sid}"
         if action in ("backup", "visual-render", "visual-prepare"):
             check(f"build/visual_tasks/{sid}.json")
         if action in ("backup", "visual-render"):
             check(f"history/{sid}")
             check(source, tree=True)
-            check(f"assets/images/{sid}.png")
             check(f"assets/videos/{sid}.mp4")
             check(f"assets/voice/{sid}.wav")
             check(f"build/previews/{sid}.mp4")
@@ -602,17 +598,8 @@ def check_task_paths(path, data, action, selected):
             check(f"build/previews/{sid}.mp4")
         if action == "render":
             check(f"build/shots/{sid}_video.mp4")
-        if action in ("render", "validate"):
-            check("assets/images")
-            image = find_image(path, sid)
-            if image:
-                check(image.relative_to(path))
-            check(f"assets/videos/{sid}.mp4")
-        if video:
-            check(f"assets/videos/{sid}.mp4")
-            check(f"{source}/rendered_timing.json")
-        else:
-            check(f"assets/images/{sid}.png")
+        check(f"assets/videos/{sid}.mp4")
+        check(f"{source}/rendered_timing.json")
 
 
 @app.post("/api/run/{name}/{action}")

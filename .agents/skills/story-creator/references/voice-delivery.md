@@ -17,6 +17,7 @@
     }
   ],
   "animation": {
+    "motion_level": "action",
     "action": "爪尖轻碰水面，星光散开，小狐狸收回右爪。",
     "beats": [{"event_id": "voice_002_001", "action": "波纹扩散时收爪，目光留在水面。"}]
   },
@@ -26,4 +27,4 @@
 
 - 旁白可以平静讲述角色的害怕。emotion_text 表达说话者当前的感受与缘由，导演指令、音色参数和舞台动作不进入朗读正文。字幕缩写不改变 text。
 - 静默镜使用空 voice_events 和合理 estimated_seconds，不发明台词来挂动作。无语音就不引用事件。全片仍保留旁白身份。
-- 自检顺序为全片 ID 和引用、逐镜模式与状态、事件与演出、跨镜承接、全动画逐镜为 video 或混合模式配额、蓝图一致性。video_backend 保持 python。对白检查 speaker_id 指向的 voice_cast 项及其 character_id。不要把校验日志、创作说明或素材路径写入故事。
+- 自检顺序为全片 ID 和引用、逐镜模式与状态、事件与演出、跨镜承接、蓝图一致性。对白检查 speaker_id 指向的 voice_cast 项及其 character_id。不要把校验日志、创作说明或素材路径写入故事。

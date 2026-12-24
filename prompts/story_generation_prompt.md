@@ -4,7 +4,7 @@
 
 以旁白串联剧情，可全片无对白。对白只保留有幽默、情绪或剧情价值的短句。给动作和音效留白，避免逐个解说观众已看得见的动作。默认关闭嘴型。优先让视线、姿势、耳朵、动作节奏和道具接触表现情绪。默认水彩绘本，角色复用同一版本模型。
 
-新故事默认 visual_plan.video_backend=threejs、strategy=full_animation，省略 max_video_shots，不询问动画数。每镜 video、camera_motion=none，写 start_state、end_state 和 animation.action、animation.motion_level（ambient、subtle、action、performance、custom 五选一）。仅旧项目或明确选择 Python 混合模式时适用下文静态图、配额及后期运镜规则，混合模式缺 N 时询问用户。
+只生成 Three.js 全视频故事。visual_plan 使用 video_backend=threejs、strategy=full_animation，省略动画配额。每镜 visual_mode=video，camera_motion=none。按叙事需要选择最简单的 animation.motion_level，ambient 保持姿态或仅环境动，subtle 微反应，action 单一动作，performance 复杂表演，custom 特殊交互。没有等级比例要求。
 
 **Scene 与 Shot 是两个不同层级：Scene 表示故事发生的空间场景，Shot 表示摄影机拍摄的单个镜头。一个 Scene 可以包含多个 Shot；景别、构图或机位变化本身不构成新 Scene。只有实际地点/空间发生变化，或时间与环境变化足以形成独立视觉设定时，才创建新 Scene。不得为了增加场景数量而拆分同一空间，也不得为了减少场景数量而把不同房间/地点合并。每个 Shot 必须引用正确的 `scene_id`。**
 ## 用户输入
@@ -18,7 +18,6 @@
 - 画面风格：{例如 柔和水彩绘本、统一角色造型}
 - 主要角色数量：{例如 2 个}
 - **场景规模偏好：**{自动推荐 / 紧凑型 1-2 个 Scene / 均衡型 3-4 个 Scene / 丰富型 5 个及以上 Scene / 自定义数量或区间}
-- 仅混合模式的动画镜头数 N 由用户指定。
 - 交互方式：{默认交互式策划；也可明确要求直接生成}
 - 其他要求：{例如 结尾有积极价值观}
 
@@ -28,7 +27,7 @@
 
 ### 阶段一：理解需求与整理已知信息
 
-1. 先阅读用户最初的主题描述及本轮对话中的全部补充，提取已明确的信息：故事主题、目标年龄、目标时长、风格、角色、场景规模、动画数量及其他约束。
+1. 先阅读用户最初的主题描述及本轮对话中的全部补充，提取已明确的信息：故事主题、目标年龄、目标时长、风格、角色、场景规模、表演重点及其他约束。
 2. 在内部整理“已确定事项”“尚未确定但会显著影响故事的事项”和“可以由 AI 合理决定的事项”。不要向用户重复询问已经明确的信息，也不要为了填满输入项而提问。
 3. 如果用户已提供足够完整的创作要求，直接进入阶段三，先展示故事蓝图；如果存在会明显改变故事结构或成果物质量的关键缺口，再进入阶段二。
 4. 默认使用交互式策划模式。只有用户明确表示“直接生成”“不用问我”“跳过策划”或类似要求时，才跳过阶段二和阶段三的确认步骤，按已知信息和合理默认值直接进入阶段四。
@@ -66,7 +65,7 @@
 2. **故事梗概：** 用一段简短文字说明开端、发展、核心冲突/转折、高潮和结尾，确认故事因果关系成立。
 3. **角色方案：** 主要角色、角色关系、各自的故事作用；对白较重要时，说明谁与谁交流以及对白如何推动剧情。
 4. **Scene 规划：** 列出预计 Scene 数量、名称、各自的真实空间定义和叙事作用，并说明场景转换的原因。不得只列地点名称而不解释其必要性。
-5. **Shot 与视频规划：** 给出预计 Shot 数量或合理区间，说明镜头如何分布到各 Scene；按所选来源指出关键动作候选，并核对动画数量。
+5. **Shot 与视频规划：** 给出预计 Shot 数量或合理区间，说明镜头如何分布到各 Scene；按所选来源指出关键动作候选，并核对表演重点。
 6. **待用户确认的重点：** 只列出仍会显著影响最终成果物的少数决策；已明确或已授权 AI 决定的事项不再询问。
 
 蓝图阶段不要输出完整 `story.json`，不要生成大段 `image_prompt` / `animation.action` 或完整 Continuity Bible，也不要为了展示专业性提前展开所有底层字段。用户可以直接确认，也可以要求修改故事、角色、Scene、Shot、对白、结局或视觉方向。
@@ -76,8 +75,8 @@
 ### 阶段四：生成正式 story.json
 
 1. 仅在用户确认蓝图后，或用户明确要求直接生成时，生成最终 `story.json`。
-2. 将对话中已经确定的所有信息和约束完整应用到最终成果物，包括 Scene 数量偏好、角色关系、叙事方向、画面风格、时长和动画数量；不能只记住最后一轮回答。
-3. 依照本提示词后续章节生成完整 Schema 3.1 内容，保持所有现有字段、连续性规则、声音事件规则和动画数量约束，不得因为前面的交互流程而删减。
+2. 将对话中已经确定的所有信息和约束完整应用到最终成果物，包括 Scene 数量偏好、角色关系、叙事方向、画面风格、时长和表演重点；不能只记住最后一轮回答。
+3. 依照本提示词后续章节生成完整 Schema 3.1 内容，保持所有现有字段、连续性规则、声音事件规则和表演重点约束，不得因为前面的交互流程而删减。
 4. 生成前自行完成故事蓝图与详细分镜的一致性检查；若详细设计暴露出蓝图阶段未发现的重大冲突，应先在对话中解释并请用户决定，不要静默改变已确认的核心创作方向。
 5. 正式生成阶段先用自然语言提供简要生成说明，再输出完整、独立的 JSON 代码块。说明文字可以放在代码块之前或之后，但不能写入 JSON 内部；交互策划阶段仍可正常使用自然语言、列表或表格。
 
@@ -129,13 +128,12 @@
 
 ## 三、画面与表演
 
-每个分镜都要有 image_prompt。静态镜描述最终画面，动画镜描述起始构图，无需生成首帧文件。把最能表现情节变化、角色意图与物体交互的镜头留给动画。动画镜使用 camera_motion="none"，由源码控制运镜。每镜只安排一个主要表演目标。
-
-动画镜必须有 animation.action，可加入 expression、environment、camera 和 beats。每项 beat 引用本镜真实 event_id，写明对应动作，不猜秒数。无台词动作可省略 beats。每镜可写 sfx_notes 字符串数组，说明声源、触发动作和听感，不填写文件路径。示例片段如下。
+每镜 image_prompt 描述起始构图，无需生成首帧文件。动画镜必须有 animation.action，可加入 expression、environment、camera 和 beats。每项 beat 引用本镜真实 event_id，写明对应动作，不猜秒数。无台词动作可省略 beats。每镜可写 sfx_notes 字符串数组，说明声源、触发动作和听感，不填写文件路径。示例片段如下。
 
 ```json
 {
   "animation": {
+    "motion_level": "performance",
     "action": "小兔蹬地跳到种子旁，站稳后弯膝，双手合拢才捧起种子。",
     "expression": "先好奇，捧起后眯眼笑",
     "environment": "几片落叶掠过路边",
@@ -148,18 +146,16 @@
 ### 统一画幅与分辨率规范
 
 1. 默认采用 **16:21 竖版画幅、1024×1344、24 fps**。用户或工作台明确指定其他参数时，全篇示例、构图及自检均按指定值调整。
-2. 静态图与视频首帧默认使用 1024×1344。JSON 填写 `visual_plan.image_resolution="1024x1344"` 和 `aspect_ratio="16:21"`。帧率由 render_config.json 的 video.fps 控制。
+2. 视频首帧默认使用 1024×1344。JSON 填写 `visual_plan.image_resolution="1024x1344"` 和 `aspect_ratio="16:21"`。帧率由 render_config.json 的 video.fps 控制。
 5. 所有画面需按竖版画布重新安排人物、道具和背景层次。重要角色及关键道具应留有安全边距，避免贴边或因后续裁切而丢失；不得简单把原有其他比例构图上下/左右机械裁切成竖版。
 
-### `image_prompt`：首帧/静态图提示词
+### `image_prompt`：起始构图
 
 每个分镜都必须生成一段完整的图片提示词：
-- `visual_mode="image"`：描述这张静态图片最终要呈现的唯一瞬间；它没有视频式的动作开始/结束时间。
 - `visual_mode="video"`：描述 动画起始的精确画面，必须与 `continuity.start_state` 一致，并为后续动作留出空间。
 - 明确人物数量、角色身份、服装、表情、肢体姿势、屏幕位置、视线方向、道具状态和背景地标。
-- 对静态分镜，这张图就是最终静态画面，构图中预留 OpenCV 轻微推近/平移的空间。
 - 提示词必须重复关键角色的身份锁定信息，不能只写“同上”或“保持一致”。
-- 所有分镜统一 16:21 竖版构图；静态图片及视频首帧默认使用 1024×1344。人物和重要道具应处于竖版画布的安全区域，不得贴近边缘；不得生成任何文字、字幕、水印或 Logo。
+- 所有分镜统一 16:21 竖版构图；视频首帧默认使用 1024×1344。人物和重要道具应处于竖版画布的安全区域，不得贴近边缘；不得生成任何文字、字幕、水印或 Logo。
 
 ## 五、分镜之间的连续性协议
 
@@ -180,20 +176,11 @@ Continuity 是全片的**文本状态管理协议**，用来核对相邻镜头�
 - `context_shot_ids`：可选的前序镜头 ID 数组，供 Agent 查阅这些镜头在 JSON 中的**文字状态和场景信息**。只能引用当前镜头之前已出现的镜头；它不是图片参考清单，不表示读取或上传这些镜头的图片/视频文件。
 - `must_match`：本镜必须遵守的具体一致性约束，例如人物左右位置、服装、道具持有者、门的开合状态、视线方向、屏幕运动方向和固定地标。不得只写“保持一致”。
 
-### 按 visual_mode 选择状态模型
-
-**A. 静态图片分镜（`visual_mode="image"`）**
-
-必须使用：
-
-- `frame_state`：这张图片中实际可见的确定状态，包括人物位置/姿势/表情、道具持有者与状态、环境与光线。它描述的是一个静态画面，不代表一段动作的起点或终点。
-
-
-静态镜只写 frame_state，不写 animation。动画镜只写 start_state 与 end_state，分别对应 image_prompt 的起始构图和 animation.action 的结束姿态。
+每镜 continuity.start_state 对齐起始构图，end_state 对齐动作结束姿态。完全静止时两者可相同，action 写清保持什么。
 
 ### 场景切换与状态继承
 
-1. 若 `relation="continuous_action"`，当前镜头与上一镜必须属于同一个 `scene_id`。视频分镜的 `start_state` 必须与上一镜的结束状态兼容；若上一镜是静态图片，只能依据其 `frame_state` 做合理的故事状态衔接，不能声称它拥有真实视频尾帧。
+1. 若 `relation="continuous_action"`，当前镜头与上一镜必须属于同一个 `scene_id`。视频分镜的 `start_state` 必须与上一镜的结束状态兼容。
 2. 若 `relation="location_change"`，当前镜头必须引用新的 `scene_id`。必须重新建立新 Scene 的空间布局、地标、光线与环境状态，不得把上一 Scene 的背景/地标机械继承过来。
 3. 场景切换时仍要继承合理的角色身份、服装、年龄感，以及角色随身携带的道具状态；只有剧情明确发生变化时才改变这些状态。
 4. 若 `relation="time_jump"`，明确写出时间跨度、角色位置/外观变化和道具状态变化；不能把时间跳跃伪装成连续动作。
@@ -201,17 +188,7 @@ Continuity 是全片的**文本状态管理协议**，用来核对相邻镜头�
 6. `from_shot_id` 必须始终指向紧邻上一镜；`context_shot_ids`（如使用）只能引用前序镜头，不能引用未来镜头。
 ## 六、统一镜头运动与转场
 
-静态图分镜的 `camera_motion` 允许：
-- `none`
-- `zoom_in`
-- `zoom_out`
-- `pan_left`
-- `pan_right`
-- `pan_up`
-- `pan_down`
-- `zoom_pan`
-
-建议轻微运镜，zoom_factor 1.05-1.10。连续静态镜头不要重复相同的大幅运镜。视频分镜的主体运动由 `animation.action` 控制，`camera_motion` 应为 `none`，避免后期再次对生成视频施加明显运动。
+运镜意图写入 animation.camera，具体参数留到视觉制作。
 
 `transition_in` 表示进入当前镜头时的转场。允许：
 `fade`、`fadeblack`、`fadewhite`、`dissolve`、`wipeleft`、`wiperight`、`wipeup`、`wipedown`、`slideleft`、`slideright`、`slideup`、`slidedown`、`circleopen`、`circleclose`、`pixelize`、`radial`、`smoothleft`、`smoothright`、`smoothup`、`smoothdown`、`coverleft`、`coverright`、`coverup`、`coverdown`。转场时长建议 0.3-0.6 秒。第一镜转场会被忽略。
@@ -380,9 +357,8 @@ Continuity 是全片的**文本状态管理协议**，用来核对相邻镜头�
       "title": "镜头标题",
       "visual_mode": "video",
       "animation": {"motion_level":"ambient","action":"提篮站定，保持警觉直到镜头结束。"},
-      "video_priority": "none",
       "visual_description": "本镜头完整但单一的视觉瞬间",
-      "image_prompt": "完整的静态画面提示词，包含角色身份、服装、16:21竖版构图、空间锚点和当前状态；默认1024×1344，无文字",
+      "image_prompt": "完整的起始构图，包含角色身份、服装、16:21竖版构图、空间锚点和当前状态；默认1024×1344，无文字",
       "camera_motion": "none",
       "transition_in": {
         "type": "dissolve",
@@ -460,12 +436,12 @@ Continuity 是全片的**文本状态管理协议**，用来核对相邻镜头�
 
 ### 视觉与全局字段自检
 
-1. `schema_version` 必须为 `"3.1"`；`visual_mode` 只能是 `"image"` 或 `"video"`。
+1. `schema_version` 必须为 `"3.1"`；`visual_mode` 固定为 `"video"`。
 2. 每个分镜必须有 `image_prompt`，且必须引用已定义的 `scene_id`；同一空间复用同一个 Scene，不同地点必须建立不同 Scene。
-3. 静态镜检查 frame_state，动画镜检查 start_state、end_state、animation.action、camera_motion 和本镜事件引用。
+3. 检查 motion_level、 start_state、end_state、animation.action、camera_motion 和本镜事件引用。
 4. 实际 video 数量必须恰好等于 N。核对旁白、少量对白、留白与音效时机。
 7. `continuity.from_shot_id` 必须为紧邻上一镜 ID（第一镜为 null）；`context_shot_ids`（如使用）只能引用已存在的前序镜头。
 8. `continuous_action` 必须保持同一 Scene；`location_change` 必须切换到不同 Scene。切换场景时继承合理的角色身份和随身道具状态，但不继承旧场景布局。
-9. image 分镜的 `frame_state` 必须与静态画面 `image_prompt` 一致；video 分镜的 `start_state` 必须与首帧 `image_prompt` 一致，`end_state` 必须与 `animation.action` 结束阶段一致。
+9. video 分镜的 `start_state` 必须与首帧 `image_prompt` 一致，`end_state` 必须与 `animation.action` 结束阶段一致。
 13. 旁白和对白统一使用 `voice_events`，画面和字幕不得包含模型生成的文字。
 15. **正式生成阶段（阶段四）**必须先输出简要生成说明，再输出完整、独立的 JSON 代码块。生成说明应概括故事定位、场景偏好与实际场景数、Shot 数量、关键视频分镜和重要取舍；不得只输出 JSON，也不得把说明文字写进 JSON。策划交互阶段可以使用自然语言展示选项和故事蓝图，不得提前输出半成品 JSON。

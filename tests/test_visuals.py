@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from common import ProjectError, load_json
-from test_story_continuity_schema import image_shot
+from test_story_continuity_schema import video_shot
 from visual_tasks import build_task, check_story, check_timing, timing_record
 from visuals import save
 from voice_timeline import voice_signature
@@ -19,8 +19,8 @@ class PythonVisualTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        a = image_shot("a", "garden", None, "establishing")
-        b = image_shot("b", "garden", "a", "continuous_action")
+        a = video_shot("a", "garden", None, "establishing")
+        b = video_shot("b", "garden", "a", "continuous_action")
         a.update(
             voice_events=[
                 {
@@ -38,10 +38,8 @@ class PythonVisualTests(unittest.TestCase):
             estimated_seconds=0.5,
             visual_mode="video",
             camera_motion="none",
-            animation={"action": "抬头"},
+            animation={"action": "抬头", "motion_level":"subtle"},
         )
-        state = b["continuity"].pop("frame_state")
-        b["continuity"].update(start_state=state, end_state=state)
         self.story = {
             "schema_version": "3.1",
             "project_title": "测试",
@@ -49,7 +47,7 @@ class PythonVisualTests(unittest.TestCase):
             "scenes": [{"id": "garden"}],
             "voice_cast": [{"id": "n", "type": "narrator", "name": "旁白"}],
             "characters": [],
-            "visual_plan": {"max_video_shots": 1},
+            "visual_plan": {"video_backend":"threejs","strategy":"full_animation"},
         }
         self.cfg = {
             "video": {"width": 160, "height": 210, "fps": 24},
@@ -78,14 +76,13 @@ class PythonVisualTests(unittest.TestCase):
                     {"id": "one", "start_sec": 0, "end_sec": 0.5, "duration_sec": 0.5}
                 ],
             }
-            source = self.root / "animation/shots" / sid / "render.py"
-            source.parent.mkdir(parents=True)
-            source.write_text("""import numpy as np
-from shot_renderer import run
-def draw(task, i, t):
-    return np.full((task['height'], task['width'], 3), i, dtype='uint8')
-run(draw, lambda task: [dict(file='assets/sfx/x.wav',offset_sec=.1)])
-""")
+            folder = self.root / "animation/shots" / sid
+            ref = {"id":"garden","version":1}
+            save(folder/"shot.json",dict(contract=1,id=sid,mode="video",scene=ref,actors=[]))
+            save(folder/"motion.json",{"freeze":True})
+            save(folder/"effects.json",dict(sound_effects=[dict(file="assets/sfx/x.wav",offset_sec=.1)]))
+        save(self.root/"animation/scenes/garden/1/scene.json",dict(contract=1,asset=ref,layers=[],
+             camera=dict(type="orthographic",height=2,position=[0,0,4],target=[0,0,0])))
         for rel in ("voice/a.wav", "voice/b.wav", "sfx/x.wav"):
             p = self.root / "assets" / rel
             p.parent.mkdir(exist_ok=True, parents=True)
@@ -144,7 +141,7 @@ run(draw, lambda task: [dict(file='assets/sfx/x.wav',offset_sec=.1)])
         self.cli("preview", "--all")
         self.cli("backup", "--shot", "b")
         self.cli("render", "--shot", "b")
-        self.assertTrue(list(self.root.glob("history/b/*/animation/shots/b/render.py")))
+        self.assertTrue(list(self.root.glob("history/b/*/animation/shots/b/shot.json")))
         self.assertEqual(
             len(load_json(self.root / "render_config.json")["audio"]["sound_effects"]),
             3,
@@ -168,6 +165,6 @@ run(draw, lambda task: [dict(file='assets/sfx/x.wav',offset_sec=.1)])
         self.assertTrue((self.root / "build/final.mp4").stat().st_size)
         target = self.root / "assets/videos/b.mp4"
         before = target.read_bytes()
-        (self.root / "animation/shots/b/render.py").write_text("raise ValueError()")
+        (self.root / "animation/shots/b/shot.json").write_text("raise ValueError()")
         self.cli("render", "--shot", "b", ok=False)
         self.assertEqual(before, target.read_bytes())

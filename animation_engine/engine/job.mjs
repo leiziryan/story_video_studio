@@ -1,3 +1,4 @@
+import { validateCamera } from './camera.mjs'
 import { planActions } from './performance.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -41,6 +42,12 @@ export function prepare(root, j, sample) {
   const scene = read(local('animation/scenes/' + key(s.scene) + '/scene.json'))
   validate('scene', scene)
   ok(key(scene.asset) === key(s.scene), 'scene version')
+  const inside = (p) =>
+    !scene.area ||
+    [0, 1].every((i) => scene.area.min[i] <= p[i] && p[i] <= scene.area.max[i])
+  if (scene.area) ok(inside(scene.area.min), 'invalid activity area')
+  for (const p of Object.values(scene.anchors ?? {}))
+    ok(inside(p), 'anchor outside area')
   const ids = new Set()
   for (const l of scene.layers) {
     ok(!ids.has(l.id), 'duplicate layer')
@@ -60,6 +67,16 @@ export function prepare(root, j, sample) {
   const frame = (f) =>
     ok(Number.isInteger(f) && f >= 0 && f < t.frames, 'frame ' + f)
   const actors = s.actors.map((a) => {
+    if (a.anchor) {
+      ok(
+        Object.hasOwn(scene.anchors ?? {}, a.anchor),
+        'unknown anchor ' + a.anchor,
+      )
+      a = { ...a, position: scene.anchors[a.anchor] }
+    }
+    ok(inside(a.position), 'actor outside area ' + a.id)
+    for (const k of j.moves?.[a.id] ?? [])
+      ok(inside(k.value), 'move outside area ' + a.id)
     ok(!ids.has(a.id), 'duplicate ' + a.id)
     ids.add(a.id)
     const k = key(a.character),
@@ -181,13 +198,9 @@ export function prepare(root, j, sample) {
     'freeze/hold',
   )
   for (const id of j.hold ?? []) actor(id)
-  if (j.follow) actor(j.follow)
+  validateCamera(j, scene.camera, actor, frame, ok)
   for (const id of Object.keys(j.moves ?? {})) actor(id)
-  for (const keys of [
-    j.cameraMove ?? [],
-    j.lookAt ?? [],
-    ...Object.values(j.moves ?? {}),
-  ]) {
+  for (const keys of Object.values(j.moves ?? {})) {
     let last = -1
     for (const k of keys) {
       frame(k.frame)

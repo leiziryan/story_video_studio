@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { PNG } from 'pngjs'
-import { write } from './parts.mjs'
+import { write } from '../parts.mjs'
 import { pathToFileURL } from 'node:url'
 
 export function fixture(dir) {

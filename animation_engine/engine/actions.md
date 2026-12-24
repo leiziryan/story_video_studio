@@ -22,9 +22,11 @@
 | 意图 | 预设与用法 |
 |---|---|
 | 微表演 | breathing 胸部小幅起伏，blink 分开安排非等间隔闭眼，gaze 眼球位移，headTurn 轻过冲，bodyFollow 延后启动，secondaryMotion 阻尼跟随，weightShift 重心偏移，settle 余振 |
-| 姿态 | sit、crouch 逐渐下沉，stand 从相同下沉值回到零。turn 转向，stop 收势。配合髋膝和躯干控制 |
-| 移动 | walk、run 周期摆动，左右腿或对侧手臂使用相反符号。jump 用躯干或重心 y，包含预蹲、抛物线腾空和落地缓冲。land 用于独立落地，避免重复缓冲 |
-| 手与情绪 | reach、point、wave、grip 分别驱动手臂、指向、挥动和握紧。happy、surprise、fear、sad、hesitate 为情绪节奏曲线，按角色分别应用到眉、头、肩或胸部 |
+| 姿态 | smooth 平滑进入，release 回到基准，overshoot 轻微过冲，pulse 单次起落，stop 收势 |
+| 移动 | swing 周期摆动，stride 交替脚步。jump 驱动重心 y，land 用于单独落地 |
+| 手部 | wave 挥动，伸手用 overshoot，握紧用 smooth |
+
+情绪由姿态组合表达。惊讶可先停、眼神转向、再抬头。只需要让观众知道角色听见时，耳尖动一下即可。具体角度与方向由绑定决定。
 
 ## 接触
 
@@ -41,4 +43,4 @@
 }
 ```
 
-stride 把 moves 分为交替摆动和世界空间支撑，lift 为世界高度，gait 默认 walk，run 缩短支撑。plant 在给定时间内单独固定目标，不能与同足 stride 重叠。抓取前用 reach 将手送到接触点。grab 保留初始偏移或用 offset [x,y] 指定世界偏移，仅随手平移，结束后保留最后位置。一个道具层限一个角色。没有自动碰撞、地形检测或跨角色交接。
+stride 把 moves 分为交替摆动和世界空间支撑，lift 为世界高度，gait 默认 walk，run 缩短支撑。plant 在给定时间内单独固定目标，不能与同足 stride 重叠。抓取前用 overshoot 将手送到接触点。grab 保留初始偏移或用 offset [x,y] 指定世界偏移，仅随手平移，结束后保留最后位置。一个道具层限一个角色。没有自动碰撞、地形检测或跨角色交接。

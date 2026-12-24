@@ -11,18 +11,11 @@ from render import get_transition_for_shot, shot_duration, valid_number
 from voice_timeline import matched_events, read_voice_timeline, voice_signature
 
 
-def is_python(story):
-    return story.get("schema_version") == "3.1" or "visual_plan" in story
-
-
 def check_story(story):
     plan = story.get("visual_plan", {})
-    backend = plan.get("video_backend", "python")
-    full = backend == "threejs"
-    if backend not in ("python", "threejs") or full != (plan.get("strategy") == "full_animation"):
-        raise ProjectError("Three.js 必须配套 full_animation，旧项目保留 python")
-    if full and "max_video_shots" in plan:
-        raise ProjectError("全动画项目不使用 max_video_shots")
+    if (story.get("schema_version") != "3.1" or plan.get("video_backend") != "threejs"
+            or plan.get("strategy") != "full_animation" or "max_video_shots" in plan):
+        raise ProjectError("需要 3.1 全动画故事，使用 threejs + full_animation，省略动画配额")
     shots = story["shots"]
     ids = [s["id"] for s in shots]
     if (
@@ -31,32 +24,25 @@ def check_story(story):
         or not all(re.fullmatch(r"[\w-]+", i) for i in ids)
     ):
         raise ProjectError("分镜 ID 无效或重复")
-    count = sum(s.get("visual_mode") == "video" for s in shots)
-    if count != story.get("visual_plan", {}).get("max_video_shots", count):
-        raise ProjectError("动画分镜数量与 visual_plan.max_video_shots 不符")
     for s in shots:
-        if full:
-            state = s.get("continuity", {})
-            if (s.get("visual_mode") != "video" or "frame_state" in state
-                    or not all(isinstance(state.get(k), dict) for k in ("start_state", "end_state"))
-                    or s.get("animation", {}).get("motion_level") not in
-                    ("ambient", "subtle", "action", "performance", "custom")):
-                raise ProjectError(f"{s['id']} 全动画需要 video、运动等级及起止状态")
-        if s.get("visual_mode") not in ("image", "video"):
-            raise ProjectError(f"{s['id']} 缺少有效 visual_mode")
-        if s["visual_mode"] == "video":
-            a = s.get("animation", {})
-            if not a.get("action", "").strip() or s.get("camera_motion") != "none":
-                raise ProjectError(
-                    f"{s['id']} 需要 animation.action 和 camera_motion=none"
-                )
-            events = {e["id"] for e in s["voice_events"]}
-            for beat in a.get("beats", []):
-                if (
-                    beat.get("event_id") not in events
-                    or not beat.get("action", "").strip()
-                ):
-                    raise ProjectError(f"{s['id']} 动作引用了无效台词或缺少动作")
+        state = s.get("continuity", {})
+        if (s.get("visual_mode") != "video" or "frame_state" in state
+                or not all(isinstance(state.get(k), dict) for k in ("start_state", "end_state"))
+                or s.get("animation", {}).get("motion_level") not in
+                ("ambient", "subtle", "action", "performance", "custom")):
+            raise ProjectError(f"{s['id']} 全动画需要 video、运动等级及起止状态")
+        a = s.get("animation", {})
+        if not a.get("action", "").strip() or s.get("camera_motion") != "none":
+            raise ProjectError(
+                f"{s['id']} 需要 animation.action 和 camera_motion=none"
+            )
+        events = {e["id"] for e in s["voice_events"]}
+        for beat in a.get("beats", []):
+            if (
+                beat.get("event_id") not in events
+                or not beat.get("action", "").strip()
+            ):
+                raise ProjectError(f"{s['id']} 动作引用了无效台词或缺少动作")
 
 
 def build_task(root, story, config, index, timeline):
@@ -100,13 +86,9 @@ def build_task(root, story, config, index, timeline):
     )
     if w % 2 or h % 2 or min(w, h) <= 0 or not 1 <= fps <= 120:
         raise ProjectError("画幅或帧率无效")
-    output = (
-        f"assets/videos/{sid}.mp4"
-        if shot["visual_mode"] == "video"
-        else f"assets/images/{sid}.png"
-    )
+    output = f"assets/videos/{sid}.mp4"
     return {
-        "video_backend": story.get("visual_plan", {}).get("video_backend", "python"),
+        "video_backend": "threejs",
         "project": str(root),
         "shot": shot,
         "characters": story.get("characters", []),
@@ -134,7 +116,7 @@ def build_task(root, story, config, index, timeline):
 
 def timing_record(task):
     return {
-        **({"video_backend": "threejs"} if task.get("video_backend") == "threejs" else {}),
+        "video_backend": "threejs",
         "events": [
             [e["id"], e["start_sec"], e["end_sec"]] for e in task["voice_timeline"]
         ],
@@ -146,7 +128,7 @@ def timing_record(task):
 def check_timing(root, task):
     sid = task["shot"]["id"]
     record = root / "animation/shots" / sid / "rendered_timing.json"
-    if task["shot"]["visual_mode"] == "video" and (
+    if (
         not record.exists() or load_json(record) != timing_record(task)
     ):
         raise ProjectError(
@@ -177,10 +159,7 @@ def check_media(path, task):
     v = streams[0]
     if (v["width"], v["height"]) != (task["width"], task["height"]):
         raise ProjectError(f"{path} 尺寸不匹配")
-    if task["shot"]["visual_mode"] == "image":
-        if v["codec_name"] != "png":
-            raise ProjectError(f"{path} 需要 PNG")
-    elif (
+    if (
         v["codec_name"] != "h264"
         or v.get("nb_frames") != str(task["frames"])
         or Fraction(v["avg_frame_rate"]) != task["fps"]
@@ -192,8 +171,6 @@ def check_media(path, task):
 
 
 def preflight(root, story, config):
-    if not is_python(story):
-        return
     check_story(story)
     timeline = read_voice_timeline(root / "build/voice_timeline.json")
     for i in range(len(story["shots"])):

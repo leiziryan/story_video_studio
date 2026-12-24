@@ -43,7 +43,7 @@ class StoryGuides(unittest.TestCase):
         with self.assertRaises(ValueError):
             select(select(self.text, ["plan"]), ["voice"])
 
-    def test_zero_video_and_silent_shot(self):
+    def test_silent_video(self):
         self.check()
         self.story["shots"][0]["voice_events"] = []
         self.check()
@@ -54,29 +54,23 @@ class StoryGuides(unittest.TestCase):
         shot = deepcopy(previous)
         shot.update(fragment, id="shot_002", shot_no=2, visual_mode="video", camera_motion="none")
         continuity = shot["continuity"]
-        state = continuity.pop("frame_state")
-        continuity.update(from_shot_id=previous["id"], relation="continuous_action",
-                          start_state=state, end_state=deepcopy(state))
+        continuity.update(from_shot_id=previous["id"], relation="continuous_action")
         self.story["shots"].append(shot)
-        with self.assertRaises(ProjectError):
-            check_story(self.story)
-        self.story["visual_plan"]["max_video_shots"] = 1
         self.check()
         shot["animation"]["beats"][0]["event_id"] = previous["voice_events"][0]["id"]
         with self.assertRaises(ProjectError):
             check_story(self.story)
 
-    def test_python_all_video_compatibility(self):
-        # Existing workbench format stays executable, even for a motionless shot.
-        shot = self.story["shots"][0]
-        hold = shot["continuity"].pop("frame_state")
-        shot["continuity"].update(start_state=hold, end_state=deepcopy(hold))
-        shot.update(visual_mode="video", camera_motion="none", voice_events=[],
-                    animation={"action": "停在原地，保持姿态与构图。"})
-        self.story["visual_plan"]["max_video_shots"] = len(self.story["shots"])
-        self.check()
-        self.story["visual_plan"] = {"strategy": "full_animation", "video_backend": "threejs"}
-        with self.assertRaises(ProjectError):
-            check_story(self.story)
-        with self.assertRaises(jsonschema.ValidationError):
-            jsonschema.validate(self.story, self.schema)
+    def test_reject_old_modes(self):
+        for section, key, value in [
+            ("visual_plan","video_backend","python"), ("visual_plan","max_video_shots",1),
+            ("shots","visual_mode","image"), ("animation","motion_level","unknown")
+        ]:
+            story = deepcopy(self.story)
+            shot = story["shots"][0]
+            target = story["visual_plan"] if section=="visual_plan" else shot if section=="shots" else shot["animation"]
+            target[key] = value
+            with self.assertRaises(ProjectError):
+                check_story(story)
+            with self.assertRaises(jsonschema.ValidationError):
+                jsonschema.validate(story, self.schema)

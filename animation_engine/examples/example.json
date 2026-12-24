@@ -33,7 +33,7 @@
   },
   "shots": [
     {
-      "contract": 1, "id": "shot_001", "mode": "image", "scene": {"id": "forest", "version": 1},
+      "contract": 1, "id": "shot_001", "mode": "video", "scene": {"id": "forest", "version": 1},
       "actors": [{"id": "kit", "character": {"id": "fox", "version": 2}, "position": [0, 0, 0], "scale": 1, "controls": {"tail.raise": 0.2}}]
     },
     {
@@ -46,7 +46,7 @@
     }
   ],
   "tasks": [
-    {"id": "shot_001", "mode": "image", "scene_id": "forest", "frames": 48, "fps": 24, "events": []},
+    {"id": "shot_001", "mode": "video", "scene_id": "forest", "frames": 48, "fps": 24, "events": []},
     {"id": "shot_002", "mode": "video", "scene_id": "forest", "frames": 60, "fps": 24,
      "events": [{"id": "voice_002_001", "start_sec": 0.5, "end_sec": 1.6}]}
   ]

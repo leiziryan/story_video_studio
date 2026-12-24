@@ -9,17 +9,16 @@ from common import ProjectError  # noqa: E402
 from validate import validate_story_continuity  # noqa: E402
 
 
-def image_shot(shot_id, scene_id, previous_id, relation):
-    return {
+def video_shot(shot_id, scene_id, previous_id, relation):
+    shot = {
         "id": shot_id,
         "scene_id": scene_id,
-        "visual_mode": "image",
+        "visual_mode": "video", "camera_motion":"none", "animation":{"action":"保持姿态","motion_level":"ambient"},
         "image_prompt": "完整的静态画面提示词",
-        "camera_motion": "zoom_in",
         "continuity": {
             "from_shot_id": previous_id,
             "relation": relation,
-            "frame_state": {
+            "start_state": {
                 "characters": [],
                 "props": [],
                 "environment": "当前场景环境与光线",
@@ -32,18 +31,22 @@ def image_shot(shot_id, scene_id, previous_id, relation):
     }
 
 
+    shot["continuity"]["end_state"] = dict(shot["continuity"]["start_state"])
+    return shot
+
+
 class StoryContinuitySchemaTests(unittest.TestCase):
     def setUp(self):
         self.story = {
             "schema_version": "3.1",
             "scenes": [{"id": "scene_001"}, {"id": "scene_002"}],
             "shots": [
-                image_shot("shot_001", "scene_001", None, "establishing"),
-                image_shot("shot_002", "scene_002", "shot_001", "location_change"),
+                video_shot("shot_001", "scene_001", None, "establishing"),
+                video_shot("shot_002", "scene_002", "shot_001", "location_change"),
             ],
         }
 
-    def test_accepts_static_multi_scene_story_with_frame_state(self):
+    def test_accepts_held_pose(self):
         validate_story_continuity(self.story, self.story["shots"])
 
     def test_rejects_continuous_action_across_different_scenes(self):
@@ -56,8 +59,8 @@ class StoryContinuitySchemaTests(unittest.TestCase):
         with self.assertRaises(ProjectError):
             validate_story_continuity(self.story, self.story["shots"])
 
-    def test_rejects_video_state_fields_on_static_shot(self):
-        self.story["shots"][0]["continuity"]["start_state"] = {
+    def test_rejects_frame_state(self):
+        self.story["shots"][0]["continuity"]["frame_state"] = {
             "characters": [], "props": [], "environment": "误加的视频状态"
         }
         with self.assertRaises(ProjectError):
@@ -68,7 +71,6 @@ class StoryContinuitySchemaTests(unittest.TestCase):
         first["visual_mode"] = "video"
         first["camera_motion"] = "none"
         first["animation"] = {"action": "小兔子停下"}
-        first["continuity"].pop("frame_state")
         first["continuity"]["start_state"] = {
             "characters": [], "props": [], "environment": "首帧环境"
         }

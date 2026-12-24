@@ -5,7 +5,7 @@ description: 为 story_video_studio 的 Three.js 绘本角色规划原创造型�
 
 # 可绑定的角色设计
 
-执行资产任务先读[设计与原画交接](references/design.md)和[本地角色工具](../../../animation_engine/tools/characters/README.md)。只执行授权的步骤，P1.3 不启动正式分镜。
+执行资产任务先读[设计与原画交接](references/design.md)和[本地角色工具](../../../animation_engine/tools/characters/README.md)。只执行授权的步骤，不启动正式分镜。
 
 全动画按角色跨镜需求选择视角，预留可复用的稳定待机姿态。角色规格与镜头运动等级分开，安静镜继续复用已确认的角色。
 
@@ -17,3 +17,5 @@ description: 为 story_video_studio 的 Three.js 绘本角色规划原创造型�
 4. 已有合适素材优先复用。仅在明确授权制图时生成新图，保留原图、来源、提示词和版本。禁止上传私人素材或自行调用收费服务。
 
 交给[分层](../character-layering/SKILL.md)的内容为角色 ID、版本、主视角原画、各视角需保留的标志、活动关节与遮挡清单。原画不能代替正式模型样图。仅请求设计时在设计结果处停止。
+
+先列最难姿态，按剪影辨识度决定视角数。只需侧面停驻时不预制背面。 参照[上游索引](../../../animation_engine/references/professional-skills.md)的 director。

@@ -53,9 +53,6 @@ const log = ref(""),
 const pretty = (x: any) => JSON.stringify(x, null, 2),
   copy = (x: any) => JSON.parse(JSON.stringify(x));
 const state = computed(() => [...new Set([...local.value, ...server.value])]);
-const videos = computed(() =>
-  s.value.shots.filter((x) => x.visual_mode === "video"),
-);
 const events = computed(() =>
   s.value.shots.flatMap((x) => x.voice_events ?? []),
 );
@@ -108,12 +105,6 @@ function inventory(r:any) {
   files.value = r.files;
   stamp.value = Date.now();
 }
-const full = computed(() => s.value?.visual_plan?.video_backend === "threejs");
-function syncCount() {
-  if (full.value) return;
-  s.value.visual_plan ??= {video_backend:"python"};
-  s.value.visual_plan.max_video_shots = videos.value.length;
-}
 function editShot(i:number) {
   index.value = i;
   navigate(2);
@@ -126,7 +117,7 @@ const media = (path: string) =>
   path.split("/").map(encodeURIComponent).join("/") +
   "?v=" +
   stamp.value;
-function asset(id: string, folder = "images") {
+function asset(id: string, folder = "videos") {
   return (
     files.value.find((f) =>
       f.startsWith("assets/" + folder + "/" + id + "."),
@@ -382,9 +373,8 @@ function addShot() {
         : "location_change";
   }
   x.sfx_notes = [];
-  if (x.animation) x.animation = {action:"", beats:[], ...(full.value ? {motion_level:"subtle"} : {})};
+  if (x.animation) x.animation = {action:"", beats:[], motion_level:"ambient"};
   a.push(x);
-  syncCount();
   index.value = a.length - 1;
 }
 function removeShot() {
@@ -404,29 +394,7 @@ function removeShot() {
   });
   if (c.value.audio?.sound_effects)
     c.value.audio.sound_effects = c.value.audio.sound_effects.filter((e) => e.shot_id !== old.id);
-  syncCount();
   relink();
-}
-function mode(video: boolean) {
-  const x = shot.value,
-    q = x.continuity;
-  if (video === (x.visual_mode === "video")) return;
-  if (video) {
-    q.start_state = q.frame_state;
-    q.end_state = copy(q.frame_state);
-    delete q.frame_state;
-    Object.assign(x, {
-      visual_mode: "video", camera_motion: "none",
-      animation: {action: x.visual_description || "", beats: []},
-    });
-  } else {
-    q.frame_state = q.start_state;
-    delete q.start_state;
-    delete q.end_state;
-    delete x.animation;
-    Object.assign(x, {visual_mode: "image", camera_motion: "zoom_in"});
-  }
-  syncCount();
 }
 function removeEvent(i:number) {
   const [old] = shot.value.voice_events.splice(i,1);
@@ -525,8 +493,8 @@ onMounted(async () => {
   });
   for (const k of ["story", "config"])
     checks[k] = ajv.compile(meta.value.schemas[k]);
-  if (meta.value.projects.length)
-    await open(meta.value.projects.includes("demo") ? "demo" : meta.value.projects[0]).catch(() => {});
+  const first = meta.value.projects.find((project: string) => project !== "demo");
+  if (first) await open(first).catch(() => {});
   if (!data.value) wizard();
 });
 window.onbeforeunload = (e) => {
@@ -570,7 +538,7 @@ window.onbeforeunload = (e) => {
         <h1>{{ s.project_title || name }}</h1>
       </div>
       <span class="grow" /><span class="badge"
-        >{{ s.shots.length }} 镜　·　{{ events.length }} 条配音　·　动画 {{ videos.length }} 镜</span
+        >{{ s.shots.length }} 镜　·　{{ events.length }} 条配音</span
       >
     </div>
     <nav>
@@ -608,13 +576,9 @@ window.onbeforeunload = (e) => {
           ><div class="fields">
             <div>
               <label>角色与动画</label>
-              <p>{{ full ? "Three.js 全动画" : "Python 程序化绘本" }} · 默认关闭嘴型</p>
+              <p>Three.js 全动画 · 默认关闭嘴型</p>
             </div>
-            <div v-if="!full">
-              <label>指定动画镜头数</label>
-              <input type="number" min="0" v-model.number="s.visual_plan.max_video_shots"/>
-              <small>当前 {{ videos.length }} 镜。切换分镜类型会同步实际数量。</small>
-            </div></div></template
+</div></template
         ><template v-if="s.style_guide"
           ><label>视觉风格</label><input v-model="s.style_guide.visual_style"
         /></template>
@@ -651,9 +615,8 @@ window.onbeforeunload = (e) => {
               分辨率: c.video.width + 'x' + c.video.height,
               帧率: c.video.fps,
               视觉: s.style_guide?.visual_style,
-              video_backend: s.visual_plan?.video_backend || 'python',
-              strategy: s.visual_plan?.strategy,
-              指定动画镜头数: s.visual_plan?.max_video_shots,
+              video_backend: 'threejs',
+              strategy: 'full_animation',
             })
           "
           @focus="($event.target as HTMLTextAreaElement).select()"
@@ -740,15 +703,14 @@ window.onbeforeunload = (e) => {
           :class="{ active: index === i }"
           @click="index = Number(i)"
         >
-          <img v-if="asset(x.id)" :src="media(asset(x.id))" /><span
-            v-else
+          <span
             class="num"
             >{{ String(+i + 1).padStart(2, "0") }}</span
           >
           <span
             >{{ x.title || x.id
             }}<small
-              >{{ x.visual_mode === "video" ? "视频" : "图片" }} ·
+              >{{ x.animation?.motion_level }} ·
               {{ x.voice_events?.length ?? 0 }} 条配音</small
             ></span
           >
@@ -762,7 +724,6 @@ window.onbeforeunload = (e) => {
         <template v-if="tab === 2">
           <video v-if="hasPreview(shot.id)" controls :src="media(previewPath(shot.id))"/>
           <video v-else-if="shot.visual_mode==='video' && asset(shot.id,'videos')" controls :src="media(asset(shot.id,'videos'))"/>
-          <img v-else-if="shot.visual_mode==='image' && asset(shot.id)" class="preview" :src="media(asset(shot.id))"/>
           <p>{{ hasPreview(shot.id) ? '最近一次预览 · 配音、音效与字幕' : '尚无带声预览' }}　·　{{ sources.includes(shot.id) ? '源码就绪' : '待 Codex 创作' }}</p>
           <div class="line wrap">
             <button :disabled="locked" @click="run('visual-prepare',shot.id)">准备本镜任务</button>
@@ -787,29 +748,15 @@ window.onbeforeunload = (e) => {
           </select>
           <label>画面描述</label
           ><textarea v-model="shot.visual_description" /><label
-            >图片提示词</label
+            >起始构图</label
           ><textarea v-model="shot.image_prompt" rows="5" />
-          <template v-if="shot.continuity"
-            ><div class="line">
-              <button
-                v-if="!full"
-                :class="{ active: shot.visual_mode === 'image' }"
-                @click="mode(false)"
-              >
-                静态图片</button
-              ><button
-                :class="{ active: shot.visual_mode === 'video' }"
-                @click="mode(true)"
-              >
-                视频分镜
-              </button>
-            </div>
+          <template v-if="shot.continuity">
             <template v-if="shot.visual_mode === 'video'">
-              <button v-if="!shot.animation" @click="shot.animation={action:'',beats:[]}">添加动作设计</button>
+              <button v-if="!shot.animation" @click="shot.animation={action:'',motion_level:'ambient',beats:[]}">添加动作设计</button>
               <template v-else>
-                <label v-if="full">运动等级
+                <label>运动等级
                   <select v-model="shot.animation.motion_level">
-                    <option v-for="(level,i) in ['ambient','subtle','action','performance','custom']" :key="level" :value="level">L{{ i }} · {{ level }}</option>
+                    <option v-for="(level,i) in ['ambient','subtle','action','performance','custom']" :key="level" :value="level">L{{ i }} · {{ ['静止或环境','微动作','单一动作','复杂表演','定制'][i] }}</option>
                   </select>
                 </label>
                 <label>主要动作 · 时长由配音和转场决定</label><textarea v-model="shot.animation.action"/>
@@ -960,7 +907,7 @@ window.onbeforeunload = (e) => {
             <button class="link" @click="editShot(Number(i))">{{ hasPreview(x.id) ? '查看预览' : '编辑分镜' }}</button>
           </div>
           <small>配音 {{ voiceStatus(x.id) }}　任务 {{ tasks.includes(x.id) ? '✓' : '—' }}　源码 {{ sources.includes(x.id) ? '✓' : '—' }}　
-            {{ x.visual_mode === 'video' ? '动画' : '图片' }} {{ asset(x.id,x.visual_mode==='video'?'videos':'images') ? '✓' : '—' }}</small>
+            {{ x.animation?.motion_level }} {{ asset(x.id) ? '✓' : '—' }}</small>
         </div>
         <p v-for="(v, id) in c.tts.voices" :key="id">
           {{ id }} · {{ v.reference || v.voice_id }}

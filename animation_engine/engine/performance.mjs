@@ -36,12 +36,9 @@ export const presets = {
   weightShift: pulse,
   settle: (t) => Math.cos(4 * Math.PI * t) * (1 - t) ** 3,
   hold: () => 1,
-  sit: smooth,
-  crouch: smooth,
-  stand: (t) => 1 - smooth(t),
-  walk: (t, n) => wave(t * n),
-  run: (t, n) => Math.tanh(1.6 * wave(t * n)),
-  turn: pose,
+  smooth,
+  release: (t) => 1 - smooth(t),
+  swing: (t,n) => wave(t*n),
   stop: (t) => (1 - t) ** 2,
   jump: (t) =>
     t < 0.2
@@ -50,27 +47,9 @@ export const presets = {
         ? 4 * ((t - 0.2) / 0.6) * (1 - (t - 0.2) / 0.6)
         : -0.18 * pulse((t - 0.8) / 0.2),
   land: (t) => -pulse(t),
-  reach: pose,
-  point: smooth,
-  grip: smooth,
   wave: (t, n) => wave(t * n) * pulse(t),
-  happy: pulse,
-  surprise: (t) =>
-    keys(t, [
-      [0, 0],
-      [0.18, 1],
-      [0.5, 0.8],
-      [1, 0],
-    ]),
-  fear: (t, n) => pulse(t) * (0.75 + 0.25 * wave(t * n)),
-  sad: smooth,
-  hesitate: (t) =>
-    keys(t, [
-      [0, 0],
-      [0.3, 0.65],
-      [0.6, 0.25],
-      [1, 1],
-    ]),
+  overshoot: pose,
+  pulse,
 }
 const contact = ['plant', 'grab', 'stride']
 export function planActions(j, actor, events, frame, ok, scene) {

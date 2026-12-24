@@ -127,11 +127,24 @@
           "then": {"required": ["fovY"], "not": {"required": ["height"]}},
           "else": {"required": ["height"], "not": {"required": ["fovY"]}}
         },
+        "anchors": {"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/xyz"}},
+        "area": {"type":"object","additionalProperties":false,"required":["min","max"],"properties":{"min":{"$ref":"#/$defs/xy"},"max":{"$ref":"#/$defs/xy"}}},
+        "shadow": {"type":"object","additionalProperties":false,"required":["size"],"properties":{
+          "size":{"$ref":"#/$defs/xy","items":{"$ref":"#/$defs/positive"}},"opacity":{"type":"number","minimum":0,"maximum":1}
+        }},
         "layers": {
           "type": "array", "items": {
             "type": "object", "additionalProperties": false, "required": ["id", "file", "position", "size"],
             "properties": {
               "id": {"$ref": "#/$defs/id"}, "file": {"$ref": "#/$defs/path"}, "position": {"$ref": "#/$defs/xyz"},
+              "opacity":{"type":"number","minimum":0,"maximum":1},
+              "parallax":{"type":"number","minimum":0,"maximum":2},
+              "ambient":{"type":"object","additionalProperties":false,"required":["type","period"],"properties":{
+                "type":{"enum":["sway","drift","leaves","dust","fireflies","glow"]},
+                "period":{"$ref":"#/$defs/positive"},"amount":{"type":"number","minimum":0},
+                "phase":{"type":"number"},"count":{"type":"integer","minimum":1,"maximum":128},
+                "spread":{"$ref":"#/$defs/xy","items":{"$ref":"#/$defs/positive"}}
+              }},
               "size": {"$ref": "#/$defs/xy", "items": {"$ref": "#/$defs/positive"}}
             }
           }
@@ -139,9 +152,10 @@
       }
     },
     "actor": {
-      "type": "object", "additionalProperties": false, "required": ["id", "character", "position", "scale"],
+      "type": "object", "additionalProperties": false, "required": ["id", "character", "scale"],
+      "oneOf":[{"required":["position"]},{"required":["anchor"]}],
       "properties": {
-        "id": {"$ref": "#/$defs/id"}, "character": {"$ref": "#/$defs/ref"},
+        "id": {"$ref": "#/$defs/id"}, "character": {"$ref": "#/$defs/ref"}, "anchor":{"$ref":"#/$defs/id"},
         "position": {"$ref": "#/$defs/xyz"}, "scale": {"$ref": "#/$defs/positive"},
         "clip": {"$ref": "#/$defs/id"}, "controls": {"type": "object", "additionalProperties": {"$ref": "#/$defs/value"}}
       }
@@ -163,16 +177,14 @@
       "type": "object", "additionalProperties": false, "required": ["contract", "id", "scene", "mode", "actors"],
       "properties": {
         "contract": {"const": 1}, "id": {"$ref": "#/$defs/id"}, "scene": {"$ref": "#/$defs/ref"},
-        "mode": {"enum": ["image", "video"]}, "actors": {"type": "array", "items": {"$ref": "#/$defs/actor"}},
+        "mode": {"const": "video"}, "actors": {"type": "array", "items": {"$ref": "#/$defs/actor"}},
         "timeline": {"type": "array", "items": {"$ref": "#/$defs/cue"}}
-      },
-      "if": {"properties": {"mode": {"const": "image"}}},
-      "then": {"not": {"required": ["timeline"]}}
+      }
     },
     "taskExcerpt": {
       "type": "object", "additionalProperties": false, "required": ["id", "mode", "scene_id", "frames", "fps", "events"],
       "properties": {
-        "id": {"$ref": "#/$defs/id"}, "mode": {"enum": ["image", "video"]}, "scene_id": {"$ref": "#/$defs/id"},
+        "id": {"$ref": "#/$defs/id"}, "mode": {"const": "video"}, "scene_id": {"$ref": "#/$defs/id"},
         "frames": {"$ref": "#/$defs/pixels"}, "fps": {"$ref": "#/$defs/pixels"},
         "events": {"type": "array", "items": {
           "type": "object", "additionalProperties": false, "required": ["id", "start_sec", "end_sec"],

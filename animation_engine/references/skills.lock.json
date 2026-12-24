@@ -1,0 +1,42 @@
+{
+  "picture-book": {
+    "url": "https://raw.githubusercontent.com/jingk1012-ux/picture-book-skill/a2eeaed0cf33db261a6af4e2bd76c71a20b7cc10/SKILL.md",
+    "license": "MIT",
+    "sha256": "a9cdc72e237740b9db3192f2a36c7f4c618a0f8777ae37ab7b371fcb503cae53"
+  },
+  "director": {
+    "url": "https://raw.githubusercontent.com/wuwangzhang1216/DirectorSKILL/c65ae0d14457053efb1e354c7e7f7e120d97fad1/SKILL.md",
+    "license": "MIT",
+    "sha256": "543be6ece626beaa7dbc36b8225dcdc0b763d8044563189e842b306bb5cfd792"
+  },
+  "animation-basics": {
+    "url": "https://raw.githubusercontent.com/VideoZero/skills/4836b74bfb745d8ea73cbf55ae2378d1f62b910f/animation-basics/SKILL.md",
+    "license": "Apache-2.0",
+    "sha256": "30ae2cbacb8b753e42aca04e8cdd2738dbe81fb08fe69110d3549940f6181677"
+  },
+  "rig-parts": {
+    "url": "https://raw.githubusercontent.com/rig-c/parts/0dc946651bf25e5ecc37ae5d19f5e080d28d68fd/skills/rig-parts/SKILL.md",
+    "license": "MIT",
+    "sha256": "20012efc9e5916f64426c5872958d246e50baa892837239170b759cab2553942"
+  },
+  "threejs-animation": {
+    "url": "https://raw.githubusercontent.com/CloudAI-X/threejs-skills/9dd1234d3a3bbc23be6d0d46bce63c2962b940c6/skills/threejs-animation/SKILL.md",
+    "license": "MIT",
+    "sha256": "3c7cb8fba47249c7df8d66a2dd47ec5248cc226c7bc09d76339afdf20033c906"
+  },
+  "threejs-performance": {
+    "url": "https://raw.githubusercontent.com/CloudAI-X/threejs-skills/9dd1234d3a3bbc23be6d0d46bce63c2962b940c6/skills/threejs-performance/SKILL.md",
+    "license": "MIT",
+    "sha256": "c94db604182f127d42707d263ab18f3af93cc31afcd9e8c52af480bdc4d273f4"
+  },
+  "threejs-fundamentals": {
+    "url": "https://raw.githubusercontent.com/CloudAI-X/threejs-skills/9dd1234d3a3bbc23be6d0d46bce63c2962b940c6/skills/threejs-fundamentals/SKILL.md",
+    "license": "MIT",
+    "sha256": "acfdcae455a7706f09cd7d80d7eae2659293a07da55ed6df12381a6c78efc9f5"
+  },
+  "threejs-asset-pipeline": {
+    "url": "https://raw.githubusercontent.com/CloudAI-X/threejs-skills/9dd1234d3a3bbc23be6d0d46bce63c2962b940c6/skills/threejs-asset-pipeline/SKILL.md",
+    "license": "MIT",
+    "sha256": "96ce915761a3d730bc0f66adce590909816d70ac8eceb16f66517796e8feb485"
+  }
+}

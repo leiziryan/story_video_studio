@@ -18,7 +18,7 @@ npm --prefix "$T" test
 ```sh
 T=animation_engine/tools/characters
 P="$(mktemp -d)"
-node "$T/demo.mjs" "$P/input"
+node "$T/tests/demo.mjs" "$P/input"
 node "$T/cli.mjs" prepare "$P/input" "$P"
 node "$T/cli.mjs" build "$P/input" "$P"
 node "$T/cli.mjs" check test_actor "$P" 1
@@ -28,7 +28,7 @@ node "$T/cli.mjs" check test_actor "$P" 1
 
 ## 配方与坐标
 
-参考[可运行样例](demo.mjs)和[配方校验](recipe.schema.json)。配方名固定为 recipe.json，引用同目录文件名（ASCII 字母、数字、下划线、短横线和扩展名），不引用远程文件、子路径或符号链接。只列出允许归档的源文件，不包含密钥。为节约 M4 内存，单张输入图与画布不超过 16777216 像素，单边不超过 16384。
+参考[可运行样例](tests/demo.mjs)和[配方校验](recipe.schema.json)。配方名固定为 recipe.json，引用同目录文件名（ASCII 字母、数字、下划线、短横线和扩展名），不引用远程文件、子路径或符号链接。只列出允许归档的源文件，不包含密钥。为节约 M4 内存，单张输入图与画布不超过 16777216 像素，单边不超过 16384。
 
 - contract 为 1。asset.id 对应故事角色，asset.version 是正整数。canvas 为组装宽高，origin 为画布根锚点，pixelsPerUnit 为正。建模使用像素，运行时再换算到世界单位。sources 可列原画 PNG、提示词 TXT 和设计 JSON，原样归档。
 - 每项 parts[] 的 source 为独立 PNG 或分层图。crop 是可选的 [左,上,宽,高]，默认整图。position 是**去透明边之前**裁片左上角在画布的位置，pivot 和 tip 都相对该裁片左上角。图片坐标向下为正。自动模式默认 trim=true，原生模式默认 false。非零 alpha 全部保留。输出 parts.json 的位置和支点已修正，不能当作输入再修正一次。
@@ -47,4 +47,4 @@ node "$T/cli.mjs" check test_actor "$P" 1
 
 build 在同项目临时目录用 rig-play 配置执行真实 rigc build --pack，分别保留完整日志和最终打包检查的 PASS、FAIL、SKIP。使用 cli_core.ts，不含 Spine 官方解析器，A00_ROUNDTRIP_PARSE 应标为 SKIP。错误返回非零并输出原因。check 校对已记录文件摘要与映射，不重跑编译，不做视觉评价。输入相同且输出校验一致时返回 reuse；源文件或工具版本需要升级时使用新 asset.version。禁止覆盖手改。
 
-两个目标目录分别改名发布，普通失败会尝试回滚。断电等硬中断可能留下单侧目录或 .character-* 临时目录。先核对原始配方和已发布版本，保留现场，使用新版本恢复，不自动清除历史。按角色串行构建。P1.4 前不能把 assembly.png 或编译成功当成 Three.js 角色效果验收。
+两个目标目录分别改名发布，普通失败会尝试回滚。断电等硬中断可能留下单侧目录或 .character-* 临时目录。先核对原始配方和已发布版本，保留现场，使用新版本恢复，不自动清除历史。按角色串行构建。不能把 assembly.png 或编译成功当成 Three.js 角色效果验收。

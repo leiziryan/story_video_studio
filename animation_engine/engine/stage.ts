@@ -1,3 +1,5 @@
+import { director } from './camera.mjs'
+import { layerMesh, shadowFor } from './environment'
 import { adjust, carry } from './performance.mjs'
 import * as T from 'three'
 import { loadModel } from '@rig-c/play'
@@ -45,6 +47,7 @@ async function run(j) {
       ws.onopen = ok
       ws.onerror = () => no(Error('socket'))
     })
+    const updates = []
     const props = new Map()
     const order = [...layers, ...actors].sort(
       (a, b) => a.position[2] - b.position[2],
@@ -54,10 +57,7 @@ async function run(j) {
         textures.set(l.file, await new T.TextureLoader().loadAsync(l.file))
       const map = textures.get(l.file)
       map.colorSpace = T.SRGBColorSpace
-      const plane = new T.Mesh(
-        new T.PlaneGeometry(...l.size),
-        new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false }),
-      )
+      const plane = layerMesh(l, map, updates)
       planes.push(plane)
       const group = new T.Group()
       props.set(l.id, group)
@@ -91,6 +91,11 @@ async function run(j) {
       rigs.push({ a, rig, channels })
       rig.renderOrder = order.indexOf(a) + 1
       scene.add(rig)
+      if (j.scene.shadow) {
+        const { mesh, map } = shadowFor(j.scene.shadow, rig, scene, updates)
+        planes.push(mesh)
+        textures.set(Symbol(), map)
+      }
       rig.scale.setScalar(a.scale / a.ppu)
       rig.position.fromArray(curve(moves[a.id], 0, a.position))
       rig.play('__studio_setup__', { loop: true })
@@ -101,8 +106,26 @@ async function run(j) {
         if (a.actions) adjust(a.actions, b, a.clock, rig)
       }
     }
-    const pos = c.position.map((x) => new Spring(x, 9, 1)),
-      aim = c.target.map((x) => new Spring(x, 11, 1))
+    const frameCamera =
+      j.framing && !j.framing.path ? director(j.framing, c, r, rigs) : null
+    function updateCamera(f) {
+      if (!frameCamera) {
+        const [x, y, z, tx, ty, tz] = curve(j.framing?.path, f, [
+          ...c.position,
+          ...c.target,
+        ])
+        camera.position.set(x, y, z)
+        camera.lookAt(tx, ty, tz)
+        return
+      }
+      const [x, y, zoom] = frameCamera(f)
+      camera.position.set(x, y, c.position[2])
+      camera.lookAt(x, y, c.target[2])
+      if (camera.zoom !== zoom) {
+        camera.zoom = zoom
+        camera.updateProjectionMatrix()
+      }
+    }
     function step(f, warming = false) {
       for (const { rig, a, channels } of rigs) {
         if (!warming && j.hold?.includes(a.id)) continue
@@ -116,22 +139,12 @@ async function run(j) {
         rig.position.set(x, y, z)
         for (const ch of channels) ch.spring.step(a.values[ch.name])
       }
-      const p = curve(j.cameraMove, f, c.position),
-        q = curve(j.lookAt, f, c.target)
-      const follow = rigs.find(({ a }) => a.id === j.follow)
-      if (follow)
-        for (let i = 0; i < 2; i++) {
-          const delta =
-            follow.rig.position.getComponent(i) - follow.a.position[i]
-          p[i] += delta
-          q[i] += delta
-        }
-      camera.position.fromArray(pos.map((s, i) => s.step(p[i])))
-      camera.lookAt(...aim.map((s, i) => s.step(q[i])))
+      if (frameCamera || j.framing?.path) updateCamera(f)
       if (!warming) hook({ frame: f, scene, camera, rigs, fps })
       for (const { rig, a } of rigs)
         if (warming || !j.hold?.includes(a.id)) rig.update(1 / 120)
     }
+    updateCamera(0)
     for (let i = 0; i < warmup; i++) step(0, true)
     const bytes = new Uint8Array(4 + w * h * 4),
       header = new DataView(bytes.buffer),
@@ -179,6 +192,7 @@ async function run(j) {
         for (const { a, rig } of rigs)
           if (a.actions && (!i || !j.hold?.includes(a.id)))
             carry(rig, a.actions, props, i)
+        for (const update of updates) update(i / fps, camera, c.position)
         renderer.render(scene, camera)
         draws++
         gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
@@ -212,6 +226,7 @@ async function run(j) {
     for (const { rig } of rigs) rig.destroy()
     for (const m of cache.values()) m.dispose()
     for (const p of planes) {
+      p.dispose?.()
       p.geometry.dispose()
       p.material.dispose()
     }

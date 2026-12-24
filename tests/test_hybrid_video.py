@@ -22,7 +22,7 @@ from generate_video import (  # noqa: E402
     validate_video_shot_budget,
     previous_video_source_id,
 )
-from render import resolve_visual_mode, render_video_source_clip  # noqa: E402
+from render import render_video_source_clip  # noqa: E402
 
 
 class HybridVideoTests(unittest.TestCase):
@@ -139,14 +139,6 @@ class HybridVideoTests(unittest.TestCase):
             resolve_base_url({"region": "cn-beijing"}, "workspace123"),
             "https://workspace123.cn-beijing.maas.aliyuncs.com/api/v1",
         )
-
-    def test_video_mode_requires_video_unless_fallback_is_enabled(self):
-        shot = {"id": "shot_001", "visual_mode": "video"}
-        image = Path("shot_001.png")
-        with self.assertRaises(ProjectError):
-            resolve_visual_mode(shot, image, None, False)
-        self.assertEqual(resolve_visual_mode(shot, image, None, True), "image")
-        self.assertEqual(resolve_visual_mode(shot, image, Path("shot_001.mp4"), False), "video")
 
     def test_video_continuation_must_reference_immediately_previous_video(self):
         shots = [

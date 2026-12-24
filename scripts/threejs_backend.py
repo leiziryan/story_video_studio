@@ -16,7 +16,7 @@ def job_for(task, shot, options):
         sid, story_shot["scene_id"], "video"
     ):
         raise ProjectError(f"{sid} 分镜配置与故事不匹配")
-    allowed = {"moves", "cameraMove", "lookAt", "follow", "bindings", "tracks",
+    allowed = {"framing", "moves", "bindings", "tracks",
                "warmup", "hold", "freeze", "actions"}
     if not isinstance(options, dict) or set(options) - allowed:
         raise ProjectError(f"{sid} motion.json 字段无效")

@@ -128,11 +128,7 @@
             "pattern": "\\S"
           },
           "visual_mode": {
-            "type": "string",
-            "enum": [
-              "image",
-              "video"
-            ]
+            "const": "video"
           },
           "voice_events": {
             "type": "array",
@@ -180,8 +176,19 @@
                   "minimum": 0.5,
                   "maximum": 2
                 },
-                "mode": {"type": "string", "enum": ["text", "speaker"], "default": "text"},
-                "seed": {"type": "integer", "minimum": -1, "default": -1},
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "speaker"
+                  ],
+                  "default": "text"
+                },
+                "seed": {
+                  "type": "integer",
+                  "minimum": -1,
+                  "default": -1
+                },
                 "emotion_weight": {
                   "type": "number",
                   "minimum": 0,
@@ -192,45 +199,105 @@
                 "id",
                 "type",
                 "speaker_id",
-                "text"
+                "text",
+                "emotion_text"
               ]
             },
             "minItems": 0
           },
           "animation": {
             "type": "object",
-            "required": ["action"],
+            "required": [
+              "action",
+              "motion_level"
+            ],
             "properties": {
-              "motion_level": {"enum": ["ambient","subtle","action","performance","custom"]},
-              "action": {"type": "string", "pattern": "\\S"},
-              "expression": {"type": "string"},
-              "environment": {"type": "string"},
-              "camera": {"type": "string"},
+              "motion_level": {
+                "enum": [
+                  "ambient",
+                  "subtle",
+                  "action",
+                  "performance",
+                  "custom"
+                ]
+              },
+              "action": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "expression": {
+                "type": "string"
+              },
+              "environment": {
+                "type": "string"
+              },
+              "camera": {
+                "type": "string"
+              },
               "beats": {
                 "type": "array",
                 "items": {
                   "type": "object",
-                  "required": ["event_id", "action"],
+                  "required": [
+                    "event_id",
+                    "action"
+                  ],
                   "properties": {
-                    "event_id": {"type": "string"},
-                    "action": {"type": "string", "minLength": 1}
+                    "event_id": {
+                      "type": "string"
+                    },
+                    "action": {
+                      "type": "string",
+                      "minLength": 1
+                    }
                   }
                 }
               }
             }
           },
-          "sfx_notes": {"type": "array", "items": {"type": "string"}},
+          "sfx_notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "estimated_seconds": {
             "type": "number",
             "exclusiveMinimum": 0
           },
           "continuity": {
-            "type": "object"
+            "type": "object",
+            "required": [
+              "start_state",
+              "end_state"
+            ],
+            "not": {
+              "required": [
+                "frame_state"
+              ]
+            },
+            "properties": {
+              "start_state": {
+                "type": "object"
+              },
+              "end_state": {
+                "type": "object"
+              }
+            }
+          },
+          "camera_motion": {
+            "const": "none"
           }
         },
         "required": [
           "id",
-          "voice_events"
+          "voice_events",
+          "scene_id",
+          "image_prompt",
+          "visual_mode",
+          "continuity",
+          "animation",
+          "camera_motion"
         ]
       },
       "minItems": 1
@@ -238,85 +305,38 @@
     "visual_plan": {
       "type": "object",
       "properties": {
-        "strategy": {"type": "string"},
-        "max_video_shots": {
-          "type": "integer",
-          "minimum": 0
+        "strategy": {
+          "const": "full_animation"
         },
         "image_resolution": {
           "type": "string",
           "pattern": "^[1-9][0-9]*x[1-9][0-9]*$"
         },
         "video_backend": {
-          "type": "string",
-          "enum": [
-            "python", "threejs"
-          ]
+          "const": "threejs"
         }
+      },
+      "required": [
+        "strategy",
+        "video_backend"
+      ],
+      "not": {
+        "required": [
+          "max_video_shots"
+        ]
       }
+    },
+    "schema_version": {
+      "const": "3.1"
     }
   },
   "required": [
     "shots",
-    "voice_cast"
-  ],
-  "if": {
-    "required": [
-      "schema_version"
-    ],
-    "properties": {
-      "schema_version": {
-        "const": "3.1"
-      }
-    }
-  },
-  "then": {
-    "required": [
-      "project_title",
-      "scenes",
-      "characters"
-    ],
-    "properties": {
-      "shots": {
-        "items": {
-          "if": {"properties": {"visual_mode": {"const": "video"}}},
-          "then": {
-            "required": ["animation", "camera_motion"],
-            "properties": {"camera_motion": {"const": "none"}}
-          },
-          "required": [
-            "scene_id",
-            "image_prompt",
-            "visual_mode",
-            "continuity"
-          ],
-          "properties": {
-            "voice_events": {
-              "items": {
-                "required": [
-                  "emotion_text"
-                ]
-              }
-            }
-          }
-        }
-      }
-    }
-  },
-  "allOf": [{
-    "if": {"required":["visual_plan"], "properties":{"visual_plan":{"anyOf":[
-      {"required":["video_backend"],"properties":{"video_backend":{"const":"threejs"}}},
-      {"required":["strategy"],"properties":{"strategy":{"const":"full_animation"}}}
-    ]}}},
-    "then": {"properties":{
-      "visual_plan":{"required":["video_backend","strategy"],"not":{"required":["max_video_shots"]},
-        "properties":{"video_backend":{"const":"threejs"},"strategy":{"const":"full_animation"}}},
-      "shots":{"items":{"required":["visual_mode","animation","camera_motion","continuity","scene_id"],
-        "properties":{"visual_mode":{"const":"video"},"camera_motion":{"const":"none"},
-          "animation":{"required":["motion_level"]},
-          "continuity":{"required":["start_state","end_state"],"not":{"required":["frame_state"]},
-            "properties":{"start_state":{"type":"object"},"end_state":{"type":"object"}}}
-        }}}
-    }}
-  }]
+    "voice_cast",
+    "schema_version",
+    "visual_plan",
+    "project_title",
+    "scenes",
+    "characters"
+  ]
 }

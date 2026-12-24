@@ -1,10 +1,8 @@
 # 水彩绘本故事视频 · 手动生产
 
-新故事默认 visual_plan.video_backend=threejs、strategy=full_animation，省略 max_video_shots，不询问动画数。每镜 video、camera_motion=none，写 start_state、end_state 和 animation.action、animation.motion_level（ambient、subtle、action、performance、custom 五选一）。仅旧项目或明确选择 Python 混合模式时适用下文静态图、配额及后期运镜规则，混合模式缺 N 时询问用户。
+采用 [Three.js 全动画](animation_engine/references/full-animation.md)。按[引擎指南](animation_engine/engine/README.md)安装依赖并准备 Chromium。Python 负责配音、调度、字幕和合成。
 
-新项目先按[引擎指南](animation_engine/engine/README.md)安装两组 Node 依赖并准备 Chromium。按[视觉规范](prompts/visual_generation_prompt.md)准备 shot.json。继续使用 scripts/visuals.py 的 prepare、backup、render、preview。旧 Python 项目无需安装引擎。下文混合示例适用于旧流程。
-
-可以使用[本地工作台](web/README.md)或下列 CLI 分阶段制作。两者共用 Python 脚本。首次启动运行 `bash web/start.sh --setup`，日常运行 `bash web/start.sh`，使用常驻配音时另开终端运行 `bash yovoice/start.sh`。默认展示 projects/demo 的 17 镜故事，包含 1 个动画镜头和 16 个静态镜头。示例提供故事、配置和参考声音，未预制分镜源码或成片。
+可以使用[本地工作台](web/README.md)或下列 CLI 分阶段制作。两者共用 Python 脚本。首次启动运行 `bash web/start.sh --setup`，日常运行 `bash web/start.sh`，使用常驻配音时另开终端运行 `bash yovoice/start.sh`。新建项目使用 configs/story.template.json。
 
 ## 如何与 Codex 交互
 
@@ -12,17 +10,17 @@
 
 ### 1. 创作故事
 
-> 创作一个适合 5～8 岁儿童的水彩绘本故事，约 90 秒，安排 4 个动画分镜。
+> 创作一个适合 5～8 岁儿童的水彩绘本故事，约 90 秒，关键动作完整展示，过渡镜可只做一个微动作。
 
-这里的 4 个指动画镜头，故事还可以包含静态镜头。创作阶段只交付 `story.json`，配音和分镜制作由你另行启动。
+创作阶段只交付 `story.json`，配音和分镜制作由你另行启动。
 
 ### 2. 批量制作全部分镜
 
 在本地生成配音并试听满意后，再发出制作请求。制作时优先复用已有背景，新背景优先用 AI 生成无角色水彩绘本图片，保存在 `assets/backgrounds/`。同场景复用背景，角色和动作由所选后端渲染。
 
-> 按照 `moon_story` 的故事和实际配音时间线，制作全部静态图和动画分镜，生成并配置音效，为每个镜头输出带配音、音效和字幕的预览。保留可重跑的源码，先不要合成全片。
+> 按照 `moon_story` 的故事和实际配音时间线，制作全部动画分镜，生成并配置音效，为每个镜头输出带配音、音效和字幕的预览。保留可重跑的源码，先不要合成全片。
 
-批量制作或重做全部分镜时，Codex 会先在对话中展示各场景背景图和所有出镜角色的正式模型样图或旧 Python 实绘样图，然后暂停。你可以提出修改，或回复“背景和角色都确认，继续制作”。确认后才会制作正式分镜、音效和单镜预览。单镜和局部返工沿用原流程。
+批量制作或重做全部分镜时，Codex 会先在对话中展示各场景背景图和所有出镜角色的正式模型样图，然后暂停。你可以提出修改，或回复“背景和角色都确认，继续制作”。确认后才会制作正式分镜、音效和单镜预览。单镜和局部返工沿用原流程。
 
 ### 3. 检查动画分镜（可选）
 
@@ -57,7 +55,7 @@ python scripts/generate_tts.py "$P" --all
 
 ```bash
 python scripts/visuals.py "$P" prepare --all
-# Codex 展示背景和角色样图，等用户确认两类效果后再编写每镜 render.py
+# Codex 展示背景和角色样图，等用户确认两类效果后再编写每镜 shot.json
 python scripts/visuals.py "$P" render --all
 python scripts/visuals.py "$P" preview --all
 ```
@@ -109,7 +107,8 @@ projects/moon_story/
 ├── animation/
 │   ├── shared/                     跨镜头复用的角色、动作和场景代码
 │   ├── shots/shot_003/
-│   │   ├── render.py               本镜 Python 渲染入口
+│   │   ├── shot.json               角色与场景版本引用
+│   │   ├── motion.json             可选动作与运镜
 │   │   └── rendered_timing.json    上次渲染使用的配音节奏和时长
 │   ├── sfx/                        音效生成源码
 │   └── requirements.txt            项目专用依赖版本
@@ -118,7 +117,6 @@ projects/moon_story/
 │   ├── voice_events/               每条语音事件的原始 WAV
 │   ├── voice/                      每个分镜组装后的 WAV
 │   ├── backgrounds/                可复用背景
-│   ├── images/                     正式静态图，如 shot_002.png
 │   ├── videos/                     正式无声动画，如 shot_003.mp4
 │   └── sfx/                        混音使用的音效 WAV
 ├── history/shot_003/<时间戳>/       单镜返工前的源码和素材快照
@@ -443,7 +441,6 @@ python -m py_compile scripts/*.py tests/*.py
 python -m unittest discover -s tests -v
 ```
 
-测试包括 OpenCV 运镜轨迹、无标点语义字幕时间轴、Wan 静音参数与预算保护、透明首帧图片转换、上一镜尾帧接续约束、混合渲染的尾帧定格补齐、多说话人 schema 校验、CLI 角色音色映射、CLI 事件到分镜音频端到端模拟，以及 serve 多音色切换、任务恢复和分镜组装。
 
 自动化测试使用模拟 CLI / HTTP 服务，不等同于真实模型推理。真实 TTS 和音色一致性仍需在安装了 YoVoice / IndexTTS 2.5 Q8 的 Mac 上验证。
 

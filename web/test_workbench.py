@@ -183,7 +183,7 @@ class WorkbenchTest(unittest.TestCase):
     def test_preview_rejects_linked_inputs_and_outputs(self):
         sid = self.data["story"]["shots"][0]["id"]
         for relative in ("build/previews", f"build/previews/{sid}.mp4",
-                         "build/voice_timeline.json", f"assets/images/{sid}.png"):
+                         "build/voice_timeline.json", f"assets/videos/{sid}.mp4"):
             link = self.path / relative
             link.parent.mkdir(exist_ok=True)
             link.symlink_to(self.path.parent / "missing")
@@ -197,20 +197,30 @@ class WorkbenchTest(unittest.TestCase):
                     self.assertIn(relative, result.json()["detail"])
             link.unlink()
 
-    def test_python_animation(self):
+    def make_scene(self,shot):
+        import json
+        ref=dict(id=shot["scene_id"],version=1)
+        for rel,data in [
+            (f"shots/{shot['id']}/shot.json",dict(contract=1,id=shot["id"],mode="video",scene=ref,actors=[])),
+            (f"shots/{shot['id']}/motion.json",{"freeze":True}),
+            (f"scenes/{ref['id']}/1/scene.json",dict(contract=1,asset=ref,layers=[],
+                camera=dict(type="orthographic",height=2,position=[0,0,4],target=[0,0,0])))
+        ]:
+            path=self.path/"animation"/rel
+            path.parent.mkdir(exist_ok=True,parents=True)
+            path.write_text(json.dumps(data))
+
+    def test_threejs_animation(self):
         from voice_timeline import voice_signature, write_voice_timeline
 
         shot = self.data["story"]["shots"][0]
-        state = shot["continuity"].pop("frame_state")
-        shot["continuity"].update(start_state=state, end_state=state)
         shot.update(
             visual_mode="video",
-            animation={"action": "捧起小灯"},
+            animation={"action": "捧起小灯","motion_level":"subtle"},
             camera_motion="none",
             voice_events=[],
             estimated_seconds=1,
         )
-        self.data["story"]["visual_plan"]["max_video_shots"] = 1
         saved = self.client.put(
             self.url, json={"revision": self.rev, "data": self.data}
         )
@@ -234,11 +244,7 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(
             studio.read(self.path / "build/visual_tasks/shot_001.json")["frames"], 22
         )
-        source = self.path / "animation/shots" / sid / "render.py"
-        source.parent.mkdir(parents=True)
-        source.write_text(
-            "import numpy as np\nfrom shot_renderer import run\nrun(lambda task,i,t: np.zeros((320,320,3), dtype=np.uint8), keyframes=lambda task: [dict(time=.4,action='捧灯')])\n"
-        )
+        self.make_scene(shot)
         url = "/api/run/test/visual-render"
         for params, status in [
             ({"shot": sid}, 400),
@@ -281,14 +287,11 @@ class WorkbenchTest(unittest.TestCase):
             visual_mode="video",
             camera_motion="none",
             animation={
-                "action": "迈步",
+                "action": "迈步","motion_level":"action",
                 "beats": [{"event_id": "missing", "action": "抬腿"}],
             },
         )
         shot = self.data["story"]["shots"][0]
-        state = shot["continuity"].pop("frame_state")
-        shot["continuity"].update(start_state=state, end_state=state)
-        self.data["story"]["visual_plan"]["max_video_shots"] = 1
         self.assertIn("无效台词", str(studio.errors(self.data)))
 
     def test_lab_invalid_reference_and_controls(self):
@@ -519,7 +522,7 @@ test "$mode" = speaker && (test "$seed" = 73 || test "$seed" = 42) && cp "$ref" 
             "tts-plan": f"build/tts_text/{eid}.txt",
             "tts": "build/voice_timeline.json.tmp",
             "visual-prepare": f"build/visual_tasks/{sid}.json",
-            "visual-render": f"animation/shots/{sid}/render.py",
+            "visual-render": f"animation/shots/{sid}/shot.json",
             "preview": f"build/previews/{sid}.mp4",
             "backup": f"animation/shots/{sid}/nested/file.py",
             "subtitles": self.data["config"]["subtitles"].get("output_srt", "build/subtitles.srt"),
@@ -568,10 +571,7 @@ test "$mode" = speaker && (test "$seed" = 73 || test "$seed" = 42) && cp "$ref" 
         )
 
         self.task("prepare")
-        cv2.imwrite(
-            str(self.path / "assets/images/shot_001.png"),
-            np.full((320, 320, 3), 140, np.uint8),
-        )
+        self.make_scene(self.data["story"]["shots"][0])
         events = studio.read(self.path / "build/tts_manifest.json")["events"]
         paths = {e["id"]: self.path / e["expected_event_wav"] for e in events}
         refs = [
@@ -592,6 +592,7 @@ test "$mode" = speaker && (test "$seed" = 73 || test "$seed" = 42) && cp "$ref" 
         write_voice_timeline(
             self.path / "build/voice_timeline.json", {"shot_001": timeline}
         )
+        self.task("visual-render",shot="shot_001",trusted=True)
         self.task("preview")
         self.task("subtitles")
         self.task("validate")

@@ -7,16 +7,8 @@ import json
 import subprocess
 from pathlib import Path
 
-try:
-    import cv2  # noqa: F401
-    import numpy  # noqa: F401
-except ImportError as exc:
-    raise SystemExit(
-        "缺少 OpenCV/NumPy 运镜依赖。请在当前虚拟环境执行：python -m pip install -r requirements.txt"
-    ) from exc
-
 from common import (
-    ProjectError, find_image, find_video, find_voice, get_project_files,
+    ProjectError, find_video, find_voice, get_project_files,
     probe_duration, require_tool,
 )
 from voice_events import flatten_voice_events
@@ -31,7 +23,6 @@ TRANSITIONS = {
     "smoothleft", "smoothright", "smoothup", "smoothdown",
     "coverleft", "coverright", "coverup", "coverdown",
 }
-MOTIONS = {"none", "zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "zoom_pan"}
 
 CONTINUITY_RELATIONS = {
     "establishing", "continuous_action", "match_cut",
@@ -40,9 +31,9 @@ CONTINUITY_RELATIONS = {
 
 
 def validate_story_continuity(story: dict, shots: list[dict]) -> None:
-    """Validate story schema 3.1's text-state contract; keep 3.0 compatible."""
-    if str(story.get("schema_version", "")) != "3.1":
-        return
+    """Validate story schema 3.1's text-state contract; video only."""
+    if story.get("schema_version") != "3.1":
+        raise ProjectError("需要 schema_version=3.1")
 
     scenes = story.get("scenes")
     if not isinstance(scenes, list) or not scenes:
@@ -136,22 +127,7 @@ def validate_story_continuity(story: dict, shots: list[dict]) -> None:
         if not str(shot.get("image_prompt", "")).strip():
             raise ProjectError(f"分镜 {shot_id} 缺少 image_prompt")
 
-        visual_mode = str(shot.get("visual_mode", "image")).lower()
-        if visual_mode == "image":
-            validate_state(continuity.get("frame_state"), "frame_state", shot_id)
-            forbidden = {"start_state", "end_state", "wan_start_frame_source"}
-            present = forbidden.intersection(continuity)
-            if present:
-                raise ProjectError(
-                    f"静态分镜 {shot_id} 不得包含视频状态字段：{', '.join(sorted(present))}"
-                )
-            video_fields = {"video_prompt", "video_negative_prompt", "video_duration_sec"}
-            present_video = video_fields.intersection(shot)
-            if present_video:
-                raise ProjectError(
-                    f"静态分镜 {shot_id} 不得包含视频提示词/时长字段：{', '.join(sorted(present_video))}"
-                )
-        elif visual_mode == "video":
+        if shot.get("visual_mode") == "video":
             validate_state(continuity.get("start_state"), "start_state", shot_id)
             validate_state(continuity.get("end_state"), "end_state", shot_id)
             if "frame_state" in continuity:
@@ -162,7 +138,7 @@ def validate_story_continuity(story: dict, shots: list[dict]) -> None:
                 raise ProjectError(f"视频分镜 {shot_id} 需要 animation.action")
 
         else:
-            raise ProjectError(f"分镜 {shot_id}.visual_mode 只能是 image 或 video")
+            raise ProjectError(f"分镜 {shot_id}.visual_mode 必须为 video")
 
 
 
@@ -181,8 +157,8 @@ def main() -> int:
             raise ProjectError("story.json 中 shots 必须是非空数组")
 
         validate_story_continuity(story, shots)
-        from visual_tasks import preflight, check_story, is_python
-        if args.skip_tools and is_python(story):
+        from visual_tasks import preflight, check_story
+        if args.skip_tools:
             check_story(story)
         elif not args.skip_tools:
             preflight(project_dir, story, config)
@@ -242,27 +218,6 @@ def main() -> int:
                 relative = event_wav.relative_to(project_dir) if event_wav.is_relative_to(project_dir) else event_wav
                 missing.append(f"缺少语音事件原始 WAV：{relative}")
         ffprobe = None if args.skip_tools else require_tool("ffprobe")
-        animation = config.get("animation", {})
-        if not isinstance(animation, dict):
-            raise ProjectError("animation 必须是 JSON 对象")
-        engine = str(animation.get("engine", "opencv")).lower()
-        if engine != "opencv":
-            raise ProjectError("当前版本只支持 animation.engine=opencv")
-        default_motion = str(animation.get("default_motion", "zoom_in")).lower()
-        if default_motion not in MOTIONS:
-            raise ProjectError(f"animation.default_motion 不支持：{default_motion}")
-        zoom_factor = float(animation.get("zoom_factor", 1.1))
-        if not 1.0 <= zoom_factor <= 1.5:
-            raise ProjectError("animation.zoom_factor 必须在 1.0 到 1.5 之间")
-        easing = str(animation.get("easing", "smootherstep")).lower()
-        if easing not in {"linear", "smoothstep", "smootherstep"}:
-            raise ProjectError("animation.easing 可选：linear、smoothstep、smootherstep")
-        oversample = int(animation.get("oversample", 2))
-        if not 1 <= oversample <= 4:
-            raise ProjectError("animation.oversample 必须在 1 到 4 之间")
-        interpolation = str(animation.get("interpolation", "cubic")).lower()
-        if interpolation not in {"linear", "cubic", "lanczos4"}:
-            raise ProjectError("animation.interpolation 可选：linear、cubic、lanczos4")
 
         for index, shot in enumerate(shots, start=1):
             if not isinstance(shot, dict):
@@ -276,20 +231,6 @@ def main() -> int:
             scene_id = str(shot.get("scene_id", "")).strip()
             if scene_ids and scene_id not in scene_ids:
                 raise ProjectError(f"分镜 {shot_id} 引用了不存在的 scene_id：{scene_id}")
-
-            motion = shot.get("camera_motion", default_motion)
-            if isinstance(motion, dict):
-                motion_type = str(motion.get("type", default_motion)).lower()
-                shot_zoom = float(motion.get("zoom_factor", zoom_factor))
-                if not 1.0 <= shot_zoom <= 1.5:
-                    raise ProjectError(f"分镜 {shot_id} 的 camera_motion.zoom_factor 必须在 1.0 到 1.5 之间")
-            else:
-                motion_type = str(motion).lower()
-            if motion_type not in MOTIONS:
-                raise ProjectError(f"分镜 {shot_id} 的 camera_motion 不支持：{motion_type}")
-            effective_zoom = shot_zoom if isinstance(motion, dict) else zoom_factor
-            if motion_type in {"pan_left", "pan_right", "pan_up", "pan_down"} and effective_zoom <= 1.0:
-                raise ProjectError(f"分镜 {shot_id} 使用平移运镜时，zoom_factor 必须大于 1.0")
 
             transition = shot.get("transition_in")
             if isinstance(transition, dict):
@@ -306,30 +247,19 @@ def main() -> int:
             if transition_type and transition_type not in TRANSITIONS:
                 raise ProjectError(f"分镜 {shot_id} 的 transition_in 不支持：{transition_type}")
 
-            visual_mode = str(shot.get("visual_mode", "image")).lower()
-            if visual_mode not in {"image", "video"}:
-                raise ProjectError(f"分镜 {shot_id}.visual_mode 只能是 image 或 video")
-            image = find_image(project_dir, shot_id)
             video_path = find_video(project_dir, shot_id)
             voice = find_voice(project_dir, shot_id)
             visual_ready = False
             visual_label = ""
-            if visual_mode == "video":
-                if video_path is not None:
-                    visual_ready = True
-                    visual_label = video_path.name
-                    video_ready += 1
-                else:
-                    missing.append(
-                        f"分镜 {shot_id} 标记为 video，但缺少 assets/videos/{shot_id}.mp4"
-                    )
-
+            if video_path is not None:
+                visual_ready = True
+                visual_label = video_path.name
+                video_ready += 1
             else:
-                if image is None:
-                    missing.append(f"缺少图片：assets/images/{shot_id}.png（也支持 jpg/jpeg/webp）")
-                else:
-                    visual_ready = True
-                    visual_label = image.name
+                missing.append(
+                    f"分镜 {shot_id} 标记为 video，但缺少 assets/videos/{shot_id}.mp4"
+                )
+
             if voice is None:
                 missing.append(f"缺少分镜语音轨道：assets/voice/{shot_id}.wav（包含旁白/对白；也支持 mp3/m4a/aac/flac/ogg）")
             event_count = len(events_by_shot.get(shot_id, []))
@@ -436,7 +366,7 @@ def main() -> int:
                     "并检查 xfade/subtitles 滤镜。OpenCV 运镜不再依赖 zoompan。"
                 )
         print(f"\n检查通过：{len(shots)} 个分镜，视频画布 {width}x{height}。")
-        print(f"转场默认值：{default_transition}，镜头运动默认值：{default_motion}，字幕烧录：{burn_in}")
+        print(f"转场默认值：{default_transition}，字幕烧录：{burn_in}")
         print(f"视频素材：{video_ready} 个，合成时忽略内置音轨；旁白/对白由本地 YoVoice TTS 生成")
         return 0
     except (ProjectError, ValueError, TypeError, KeyError) as exc:

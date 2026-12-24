@@ -13,8 +13,8 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
-import { run } from './cli.mjs'
-import { read, png, write } from './parts.mjs'
+import { run } from '../cli.mjs'
+import { read, png, write } from '../parts.mjs'
 import { fixture } from './demo.mjs'
 
 function setup(t) {

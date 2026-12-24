@@ -1,8 +1,7 @@
-"""Manual, serial production of Python picture-book shots."""
+"""Manual, serial production of Three.js picture-book shots."""
 
 import argparse
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -39,14 +38,11 @@ def save(path, data):
 
 def snapshot(root, sid):
     dest = root / "history" / sid / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    three = load_json(root / "story.json").get("visual_plan", {}).get("video_backend") == "threejs"
-    extra = threejs_backend.references(root, sid) if three else []
+    extra = threejs_backend.references(root, sid)
     for rel in (
         *extra,
         "animation/shared",
         f"animation/shots/{sid}",
-        "animation/requirements.txt",
-        f"assets/images/{sid}.png",
         f"assets/videos/{sid}.mp4",
         f"assets/voice/{sid}.wav",
         f"build/previews/{sid}.mp4",
@@ -112,27 +108,14 @@ def merge_effects(root, config, task, manifest):
 
 def produce(root, task, task_path, tmp, config):
     sid = task["shot"]["id"]
-    three = task.get("video_backend") == "threejs"
-    entry = root / "animation/shots" / sid / ("shot.json" if three else "render.py")
+    entry = root / "animation/shots" / sid / "shot.json"
     if not entry.is_file():
         raise ProjectError(f"请先由 Codex 编写 {entry}")
     dest = root / task["output"]
     if dest.exists():
         snapshot(root, sid)
     staged = tmp / dest.name
-    if three:
-        threejs_backend.render_shot(root, task, entry, staged, save)
-    else:
-        env = os.environ.copy()
-        env["PYTHONPATH"] = os.pathsep.join(
-            [str(Path(__file__).resolve().parent), str(root / "animation")]
-        )
-        subprocess.run(
-            [sys.executable, str(entry), "--task", str(task_path), "--output", str(staged)],
-            check=True,
-            env=env,
-            cwd=root,
-        )
+    threejs_backend.render_shot(root, task, entry, staged, save)
     check_media(staged, task)
     manifest = tmp / "effects.json"
     if manifest.exists():
@@ -162,14 +145,6 @@ def preview(root, task, config, timeline, tmp):
     video = render.select_encoder(ff, config["video"])
     w, h, fps = task["width"], task["height"], task["fps"]
     duration = task["duration_sec"]
-    if shot["visual_mode"] == "image":
-        animation = config.get("animation", {})
-        motion, zoom = render.get_motion_for_shot(shot, animation)
-        clip = tmp / "motion.mp4"
-        render.render_one_shot_visual(
-            ff, sid, visual, clip, duration, video, motion, zoom, animation
-        )
-        visual = clip
     starts = {sid: 0.0}
     style = dict(config.get("subtitles", {}), play_res_x=w, play_res_y=h)
     text = build_srt([shot], starts, style, timeline)

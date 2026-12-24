@@ -22,9 +22,7 @@ node animation_engine/engine/render.mjs PROJECT JOB.json TEMP.png
 {
   "warmup": 60,
   "moves": {"kit": [{"frame": 24, "value": [1,0,0]}]},
-  "follow": "kit",
-  "cameraMove": [{"frame": 36, "value": [0,0,6]}],
-  "lookAt": [{"frame": 36, "value": [0,0.6,0]}],
+  "framing": {"subjects":[{"id":"kit","offset":[0,0.6]}]},
   "bindings": {"kit": {"tail.raise": {"property":"rotation","gain":22,"omega":14,"damping":0.8}}},
   "tracks": [
     {"actor":"kit","frame":6,"track":1,"clip":"wave","alpha":0.8,"mix":0.18,"loop":false},
@@ -34,9 +32,11 @@ node animation_engine/engine/render.mjs PROJECT JOB.json TEMP.png
 ```
 
 - 初始 controls 与 timeline 使用语义名。目标范围 [-1,1]，默认按 30 度增量旋转。也可选 x/y（模型像素）、scaleX/scaleY（局部增量）。omega 默认 16，范围 (0,45]，damping 默认 0.86，范围 [0.4,1.2]。事件向上对齐输出帧，目标经弹簧响应，达到峰值有延迟。
-- moves 为实例位置曲线，cameraMove 和 lookAt 分别控制相机与目标。关键帧严格递增，平滑插值。follow 跟随实例相对起点的 XY 位移。世界平移只向原生物理发送一次增量。相机位置和目标分别阻尼。预热默认 60 个 120 Hz 步，可设 0–600。
+- moves 为实例位置曲线，相机只用 framing。关键帧严格递增，平滑插值。世界平移只向原生物理发送一次增量。预热默认 60 个 120 Hz 步，可设 0–600。
 - actor.clip 为循环基础动作。tracks 按帧在 0–31 轨触发，mix 单位秒，alpha 为权重，additive 默认为 false。一次动作结束后保持末姿，clip 为 null 淡出，轨 0 回到中性。运行时在内存添加保留名 __studio_setup__ 空轨以推进无动作角色的物理与控制。升级 rig-play 时复测。
 - hold 为保持首姿的实例 ID 数组。freeze=true 固定整镜首帧，忽略后续动作和运镜。静止镜仍输出全部帧。每镜单进程组，逐帧确认，不并发启动多个作业。
 - 返回 count、draws、steps、models、末帧绘制调用数 calls、关键姿态数值 signature 和 ms（含浏览器启动与编码，不含构建与清理）。失败检查输入版本、帧号、浏览器和编码器，再用新临时目标重试。禁止据数值推断画面质量。
 
 角色表演参阅 [actions 预设](actions.md)。
+
+多主体构图与自然跟拍参阅[运镜接口](camera.md)。

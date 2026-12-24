@@ -1,8 +1,9 @@
+import { build as buildScene } from '../tools/scenes/build.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
-import { fixture } from '../tools/characters/demo.mjs'
+import { fixture } from '../tools/characters/tests/demo.mjs'
 import { run } from '../tools/characters/cli.mjs'
 import { render } from './render.mjs'
 import { prepare } from './job.mjs'
@@ -19,14 +20,16 @@ test('offline', async (t) => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   fixture(root + '/input')
   run('build', root + '/input', root)
-  const dir = root + '/animation/scenes/set/1'
-  fs.mkdirSync(dir, { recursive: true })
+
   const scene = { id: 'set', version: 1 }
   fs.writeFileSync(
-    dir + '/scene.json',
+    root + '/input/scene.json',
     JSON.stringify({
       contract: 1,
       asset: scene,
+      anchors: { entry: [1, 0, 1] },
+      area: { min: [-2, -1], max: [2, 1] },
+      shadow: { size: [0.7, 0.15] },
       camera: {
         type: 'orthographic',
         height: 3,
@@ -36,13 +39,23 @@ test('offline', async (t) => {
       layers: [
         {
           id: 'bg',
-          file: 'input/sheet.png',
+          file: 'sheet.png',
           position: [0, 0, -1],
           size: [5, 3],
+          parallax: 0.6,
+        },
+        {
+          id: 'air',
+          file: 'sheet.png',
+          size: [0.04, 0.04],
+          position: [0, 0, 2],
+          ambient: { type: 'dust', period: 3, count: 8 },
         },
       ],
     }),
   )
+  assert.match(buildScene(root + '/input', root), /^built/)
+  assert.match(buildScene(root + '/input', root), /^reuse/)
   const a = {
     id: 'one',
     character: { id: 'test_actor', version: 1 },
@@ -58,7 +71,16 @@ test('offline', async (t) => {
       id: 'test',
       mode: 'video',
       scene,
-      actors: [a, { ...a, id: 'two', position: [1, 0, 1] }],
+      actors: [
+        a,
+        {
+          character: a.character,
+          scale: 1,
+          clip: 'idle',
+          id: 'two',
+          anchor: 'entry',
+        },
+      ],
       timeline: [
         {
           actor: 'one',
@@ -78,7 +100,7 @@ test('offline', async (t) => {
       events: [{ id: 'word', start_sec: 0.2, end_sec: 0.4 }],
     },
     moves: { one: [{ frame: 25, value: [-0.8, 0, 0] }] },
-    follow: 'one',
+    framing: { subjects: [{ id: 'one' }] },
     actions: [
       {
         actor: 'one',
@@ -111,6 +133,15 @@ test('offline', async (t) => {
   }
   assert.equal(prepare(root, j, false).data.actors[0].cues[0].frame, 6)
   assert.throws(() => prepare(root, { ...j, tracks: [{ frame: 30 }] }, false))
+  assert.throws(
+    () =>
+      prepare(
+        root,
+        { ...j, moves: { one: [{ frame: 10, value: [9, 0, 0] }] } },
+        false,
+      ),
+    /outside area/,
+  )
   const m = await render(root, j, root + '/a.mp4')
   console.log(m.ms)
   assert.equal(m.steps, 120)
@@ -119,6 +150,20 @@ test('offline', async (t) => {
   const repeat = await render(root, j, root + '/repeat.mp4')
   assert.deepEqual(m.signature, repeat.signature)
   const plain = structuredClone(j)
+  assert.throws(
+    () => prepare(root, { ...j, follow: 'one' }, false),
+    /use framing/,
+  )
+  prepare(
+    root,
+    { ...j, framing: { path: [{ frame: 10, value: [1, 0, 4, 0, 0, 0] }] } },
+    false,
+  )
+  plain.framing = {
+    subjects: [{ id: 'one' }, { id: 'two' }],
+    margin: 0.1,
+    keys: [{ frame: 20, value: [0, 0.1, 1.3] }],
+  }
   for (const actor of plain.shot.actors) delete actor.clip
   Object.assign(plain, { moves: {}, tracks: [], actions: [], hold: ['two'] })
   const setup = await render(root, plain, root + '/setup.mp4')
@@ -193,4 +238,48 @@ test('envelopes, alternating IK stance and prop release', () => {
   rig.position.x += 1
   carry(rig, grab, props, 4)
   assert.equal(p.position.x, 7)
+})
+
+import { director } from './camera.mjs'
+test('camera dead zone, acceleration, speed, bounds and group fit', () => {
+  const p = { x: 0, y: 0 },
+    q = { x: 4, y: 0 },
+    rigs = [
+      { a: { id: 'a' }, rig: { position: p } },
+      { a: { id: 'b' }, rig: { position: q } },
+    ]
+  const c = { height: 2, target: [0, 0, 0] }
+  const step = director(
+    {
+      subjects: [{ id: 'a' }],
+      dead: [0.2, 0],
+      speed: 1,
+      acceleration: 3,
+      bounds: { min: [-1, -1], max: [1, 1] },
+    },
+    c,
+    1,
+    rigs,
+  )
+  step(0)
+  p.x = 0.15
+  assert.equal(step(1)[0], 0)
+  p.x = 5
+  let x = step(2)[0]
+  assert.ok(x > 0 && x <= 3 / 14400 + 1e-9)
+  for (let i = 3; i < 300; i++) {
+    const next = step(i)[0]
+    assert.ok(next <= 1 && Math.abs(next - x) <= 1 / 120 + 1e-9)
+    x = next
+  }
+  p.x = 0
+  assert.deepEqual(
+    director(
+      { subjects: [{ id: 'a' }, { id: 'b' }], margin: 0.1 },
+      c,
+      1,
+      rigs,
+    )(0),
+    [2, 0, 0.4],
+  )
 })

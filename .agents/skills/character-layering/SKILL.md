@@ -5,7 +5,7 @@ description: 将 story_video_studio 角色原画、分层重绘图或现成透�
 
 # 角色拆分与定位
 
-执行资产任务先读[标定与 prepare](references/prepare.md)和[本地角色工具](../../../animation_engine/tools/characters/README.md)。只执行授权的步骤，P1.3 不启动正式分镜。
+执行资产任务先读[标定与 prepare](references/prepare.md)和[本地角色工具](../../../animation_engine/tools/characters/README.md)。只执行授权的步骤，不启动正式分镜。
 
 综合全部授权镜头的动作范围拆分一次。仅需微表演时按需分离眼皮、瞳孔和柔性末端，安静镜复用同一组部件。
 
@@ -17,3 +17,5 @@ description: 将 story_video_studio 角色原画、分层重绘图或现成透�
 - 检查透明度非空、文件可解码、尺寸一致、ID 唯一、父链无环、层序可解释。用部件坐标复原中性姿态，记录缺口和仍需补绘的区域。不可把重绘轮廓变化误记为裁剪误差。
 
 交付版本化 PNG 和 parts.json，注明刚性、柔性、面部或替换部件。缺必要部件时列出名称及影响，不编造坐标。授权包含绑定时再读[角色绑定](../character-rigger/SKILL.md)。
+
+先核对遮挡关系与关节旋转后暴露区域。只有需要独立变形或遮挡的部件才拆层。 参照[上游索引](../../../animation_engine/references/professional-skills.md)的 rig-parts。

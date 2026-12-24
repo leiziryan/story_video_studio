@@ -13,7 +13,8 @@ REFERENCES = Path(__file__).resolve().parents[1] / "references"
 
 
 def read(name):
-    return json.loads((REFERENCES / name).read_text(encoding="utf-8"))
+    folder = REFERENCES.parent / "examples" if name.endswith("example.json") else REFERENCES
+    return json.loads((folder / name).read_text(encoding="utf-8"))
 
 
 def index(items):
@@ -107,7 +108,7 @@ class ContractTests(unittest.TestCase):
             (("parts", "parts", 0, "crop"), [0, 0, 10, 10]),
             (("parts", "pixelsPerUnit"), 0),
             (("scene", "camera", "type"), "perspective"),
-            (("shots", 0, "timeline"), []),
+            (("shots", 0, "mode"), "image"),
             (("shots", 1, "timeline", 0, "frame"), 12),
             (("shots", 1, "timeline", 0, "value"), 1.2),
             (("character", "model"), "../outside.json"),
